@@ -1,0 +1,13 @@
+node_modules
+.svelte-kit
+build
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.party-origin
+.audio-cache
+.DS_Store
+*.log
+coverage

@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-chasse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chasse}
+      POSTGRES_DB: ${POSTGRES_DB:-chasse}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-chasse} -d ${POSTGRES_DB:-chasse}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    init: true
+    stop_grace_period: 10s
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - '${APP_PORT:-3000}:3000'
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      BODY_SIZE_LIMIT: 4M
+      PROTOCOL_HEADER: x-forwarded-proto
+      HOST_HEADER: x-forwarded-host
+      ADDRESS_HEADER: x-forwarded-for
+      DATABASE_URL: postgres://${POSTGRES_USER:-chasse}:${POSTGRES_PASSWORD:-chasse}@postgres:5432/${POSTGRES_DB:-chasse}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-changeme}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      AI_IMAGE_MODEL: ${AI_IMAGE_MODEL:-gpt-image-2.6-flare}
+      AUDIO_CACHE_DIR: /data/audio
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_FR_CA: ${ELEVENLABS_VOICE_FR_CA:-}
+      ELEVENLABS_VOICE_FR_FR: ${ELEVENLABS_VOICE_FR_FR:-}
+      ELEVENLABS_VOICE_HOST: ${ELEVENLABS_VOICE_HOST:-}
+      ELEVENLABS_HOST_LANGUAGE: ${ELEVENLABS_HOST_LANGUAGE:-en}
+      ELEVENLABS_MODEL: ${ELEVENLABS_MODEL:-eleven_flash_v2_5}
+      ELEVENLABS_OUTPUT_FORMAT: ${ELEVENLABS_OUTPUT_FORMAT:-mp3_44100_128}
+      ELEVENLABS_SFX_MODEL: ${ELEVENLABS_SFX_MODEL:-eleven_text_to_sound_v3}
+      ELEVENLABS_MUSIC_MODEL: ${ELEVENLABS_MUSIC_MODEL:-music_v2_5}
+      ELEVENLABS_STT_MODEL: ${ELEVENLABS_STT_MODEL:-scribe_v2}
+    volumes:
+      - audio_cache:/data/audio
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ['tunnel']
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    command: tunnel --no-autoupdate --url http://app:3000
+
+volumes:
+  pgdata:
+  audio_cache:

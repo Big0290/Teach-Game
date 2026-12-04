@@ -1,0 +1,36 @@
+@import 'tailwindcss';
+
+@theme {
+	--color-ink: #140e09;
+	--color-paper: #f6f1e6;
+	--color-hot: #ff4d1c;
+	--color-lime: #dff25a;
+	--color-gold: #ffc14d;
+}
+
+html,
+body {
+	background-color: #1a100c;
+	color: var(--color-paper);
+}
+
+body {
+	margin: 0;
+	min-height: 100dvh;
+	font-family: Impact, 'Arial Narrow', 'Helvetica Neue', sans-serif;
+	background-color: #1c130e;
+	background-image:
+		radial-gradient(ellipse at center, transparent 62%, rgba(0, 0, 0, 0.28) 100%),
+		radial-gradient(1100px 640px at 18% 0%, rgba(214, 156, 96, 0.22), transparent 56%),
+		radial-gradient(800px 520px at 100% 10%, rgba(62, 32, 16, 0.45), transparent 48%),
+		radial-gradient(900px 700px at 50% 100%, rgba(0, 0, 0, 0.35), transparent 60%),
+		linear-gradient(180deg, #3a2618 0%, #24160f 46%, #120c09 100%);
+}
+
+button,
+input,
+select,
+summary {
+	font: inherit;
+	touch-action: manipulation;
+}
