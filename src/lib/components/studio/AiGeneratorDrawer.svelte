@@ -29,6 +29,7 @@
 			cards: StudioCard[];
 			requestedCount: number;
 			rejectedCount: number;
+			skippedDuplicates?: number;
 			rejectedReasons: string[];
 			waves: number;
 			categories?: CategoryInfo[];
@@ -56,13 +57,12 @@
 		saved: number;
 		requested: number;
 		rejected: number;
+		skippedDuplicates: number;
 		waves: number;
 		reasons: string[];
 	} | null>(null);
 
-	const curatedPool = $derived(
-		suggestionsFor(mode, category === '__new__' ? 'plans' : category)
-	);
+	const curatedPool = $derived(suggestionsFor(mode, category === '__new__' ? 'plans' : category));
 
 	const visibleSuggestions = $derived.by(() => {
 		if (aiIdeas.length > 0) return aiIdeas;
@@ -170,6 +170,7 @@
 				cards?: StudioCard[];
 				requestedCount?: number;
 				rejectedCount?: number;
+				skippedDuplicates?: number;
 				rejectedReasons?: string[];
 				waves?: number;
 				categories?: CategoryInfo[];
@@ -177,11 +178,13 @@
 				message?: string;
 			};
 			if (!res.ok || !data.run) {
-				errorMessage = data.error || data.message || `AI batch generation failed (HTTP ${res.status}).`;
+				errorMessage =
+					data.error || data.message || `AI batch generation failed (HTTP ${res.status}).`;
 				return;
 			}
 			const createdCards = data.cards ?? [];
 			const rejectedCount = data.rejectedCount ?? 0;
+			const skippedDuplicates = data.skippedDuplicates ?? 0;
 			const rejectedReasons = data.rejectedReasons ?? [];
 			const requestedCount = data.requestedCount ?? count;
 			const waves = data.waves ?? 1;
@@ -190,6 +193,7 @@
 				saved: createdCards.length,
 				requested: requestedCount,
 				rejected: rejectedCount,
+				skippedDuplicates,
 				waves,
 				reasons: rejectedReasons
 			};
@@ -199,6 +203,7 @@
 				cards: createdCards,
 				requestedCount,
 				rejectedCount,
+				skippedDuplicates,
 				rejectedReasons,
 				waves,
 				categories: data.categories
@@ -270,7 +275,9 @@
 				</div>
 
 				{#if errorMessage}
-					<p class="rounded-xl border border-hot/40 bg-hot/15 px-4 py-3 text-sm font-semibold text-hot">
+					<p
+						class="rounded-xl border border-hot/40 bg-hot/15 px-4 py-3 text-sm font-semibold text-hot"
+					>
 						{errorMessage}
 					</p>
 				{/if}
@@ -278,13 +285,25 @@
 				{#if lastSummary}
 					<div class="rounded-2xl border border-lime/40 bg-lime/10 p-4 text-sm">
 						<p class="font-bold text-lime">
-							Batch #{lastSummary.run.id}: {lastSummary.saved} / {lastSummary.requested} drafts
-							ready ({lastSummary.waves} wave{lastSummary.waves === 1 ? '' : 's'})
+							Batch #{lastSummary.run.id}: {lastSummary.saved} / {lastSummary.requested} drafts ready
+							({lastSummary.waves} wave{lastSummary.waves === 1 ? '' : 's'})
 						</p>
+						{#if lastSummary.skippedDuplicates > 0}
+							<p class="mt-1 text-xs font-semibold text-gold">
+								{lastSummary.skippedDuplicates} near/exact duplicate(s) skipped automatically.
+							</p>
+						{/if}
 						{#if lastSummary.rejected > 0}
 							<p class="mt-1 text-xs text-paper/80">
 								{lastSummary.rejected} extra draft(s) filtered out by the French editor / validator.
 							</p>
+						{/if}
+						{#if lastSummary.reasons.length > 0}
+							<ul class="mt-2 list-disc space-y-0.5 pl-4 text-[11px] text-paper/70">
+								{#each lastSummary.reasons.slice(0, 5) as reason, idx (`rr-${idx}`)}
+									<li>{reason}</li>
+								{/each}
+							</ul>
 						{/if}
 					</div>
 				{/if}
@@ -302,6 +321,8 @@
 							<option value="phrase">La Phrase (Word tiles)</option>
 							<option value="bluff">Le Bluff (Real idioms)</option>
 							<option value="taboo">Le Mot Interdit (Taboo)</option>
+							<option value="imposter">L’Imposteur (Secret word)</option>
+							<option value="scattergories">Le Petit Bac (Categories)</option>
 						</select>
 					</label>
 
@@ -349,7 +370,9 @@
 					</label>
 
 					<div class="grid gap-1">
-						<div class="flex items-center justify-between text-xs font-bold tracking-wider text-paper/75 uppercase">
+						<div
+							class="flex items-center justify-between text-xs font-bold tracking-wider text-paper/75 uppercase"
+						>
 							<label for="batch-size-range">Batch Size ({count} cards)</label>
 							<div class="flex gap-1">
 								{#each [5, 10, 15, 20] as preset (preset)}
@@ -446,7 +469,8 @@
 						{#each visibleSuggestions as idea (idea)}
 							<button
 								type="button"
-								class="rounded-full border px-2.5 py-1 text-[11px] font-medium transition {topic === idea
+								class="rounded-full border px-2.5 py-1 text-[11px] font-medium transition {topic ===
+								idea
 									? 'border-lime bg-lime/20 text-lime'
 									: 'border-white/15 bg-white/5 text-paper/80 hover:border-lime/50 hover:text-lime'}"
 								disabled={generating}
@@ -486,8 +510,7 @@
 							class="rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-sm text-paper placeholder:text-paper/35 focus:border-lime focus:outline-none"
 							placeholder="Any specific grammar focus, verb tense, or vocabulary to include..."
 							bind:value={instructions}
-							disabled={generating}
-						></textarea>
+							disabled={generating}></textarea>
 					</label>
 				</div>
 

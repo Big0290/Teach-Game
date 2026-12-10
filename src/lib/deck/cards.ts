@@ -15,9 +15,9 @@ export const cards: Card[] = [
 		pronunciationNote: 'The n in “on” is nasal. Don’t say a hard n.',
 		choices: [
 			choice('a', 'Tu veux qu’on se voie après l’école ?', true),
-			choice('b', 'Tu veux que je parte maintenant ?'),
-			choice('c', 'On se voit jamais, non ?'),
-			choice('d', 'Quelle heure est-il ?')
+			choice('b', 'Tu veux qu’on rentre avant l’école ?'),
+			choice('c', 'Tu veux que je parte après l’école ?'),
+			choice('d', 'Tu penses qu’on a école demain matin ?')
 		]
 	},
 	{
@@ -30,9 +30,9 @@ export const cards: Card[] = [
 		pronunciationNote: '“Plaît” rhymes with “play.” The s in “vous” is silent.',
 		choices: [
 			choice('a', 'Je vais prendre une poutine, s’il vous plaît.', true),
-			choice('b', 'Je vais prendre un café noir.'),
-			choice('c', 'L’addition, s’il vous plaît.'),
-			choice('d', 'Je n’ai pas faim.')
+			choice('b', 'Je vais partager ma poutine, si tu veux bien.'),
+			choice('c', 'Je ne veux pas de poutine, merci beaucoup.'),
+			choice('d', 'Je viens de finir une poutine, c’était bon.')
 		]
 	},
 	{
@@ -45,9 +45,9 @@ export const cards: Card[] = [
 		pronunciationNote: '“Oublié” ends like “ay.” The s on “devoirs” is silent.',
 		choices: [
 			choice('a', 'J’ai oublié mes devoirs.', true),
-			choice('b', 'J’ai fini mes devoirs.'),
-			choice('c', 'J’ai perdu mon sac.'),
-			choice('d', 'Je suis en retard.')
+			choice('b', 'J’ai déjà fini mes devoirs.'),
+			choice('c', 'J’ai oublié mon sac à dos.'),
+			choice('d', 'J’ai perdu mes cahiers.')
 		]
 	},
 	{
@@ -60,9 +60,9 @@ export const cards: Card[] = [
 		pronunciationNote: '“Toune” is Québec for a song. “Malade” here means awesome, not sick.',
 		choices: [
 			choice('a', 'Cette toune est malade.', true),
-			choice('b', 'Cette toune est plate.'),
-			choice('c', 'Ce film est trop long.'),
-			choice('d', 'J’ai mal à la tête.')
+			choice('b', 'Cette toune est ben plate.'),
+			choice('c', 'Cette toune est trop longue.'),
+			choice('d', 'Cette amie est vraiment malade.')
 		]
 	},
 	{
@@ -74,9 +74,9 @@ export const cards: Card[] = [
 		frenchTarget: 'Je suis en retard.',
 		choices: [
 			choice('a', 'Je suis en retard.', true),
-			choice('b', 'Je suis déjà là.'),
-			choice('c', 'Je suis fatigué.'),
-			choice('d', 'Je suis partant.')
+			choice('b', 'Je suis en avance.'),
+			choice('c', 'Je suis déjà arrivé.'),
+			choice('d', 'Je suis bien partant.')
 		]
 	},
 	{
@@ -88,9 +88,9 @@ export const cards: Card[] = [
 		frenchTarget: 'On partage les frites ?',
 		choices: [
 			choice('a', 'On partage les frites ?', true),
-			choice('b', 'On commande une pizza ?'),
-			choice('c', 'Les frites sont froides.'),
-			choice('d', 'Je veux juste de l’eau.')
+			choice('b', 'On commande des frites ?'),
+			choice('c', 'Elles sont froides, les frites ?'),
+			choice('d', 'Tu gardes les frites ?')
 		]
 	},
 	{
@@ -102,9 +102,9 @@ export const cards: Card[] = [
 		frenchTarget: 'Le prof est de mauvais poil.',
 		choices: [
 			choice('a', 'Le prof est de mauvais poil.', true),
-			choice('b', 'Le prof est super chill.'),
-			choice('c', 'Le cours est annulé.'),
-			choice('d', 'J’ai une bonne note.')
+			choice('b', 'Le prof est de bonne humeur.'),
+			choice('c', 'Le prof a annulé le cours.'),
+			choice('d', 'Le cours est vraiment trop long.')
 		]
 	},
 	{
@@ -117,8 +117,8 @@ export const cards: Card[] = [
 		choices: [
 			choice('a', 'On s’en va.', true),
 			choice('b', 'On reste ici.'),
-			choice('c', 'On recommence.'),
-			choice('d', 'On a le temps.')
+			choice('c', 'On s’en fiche.'),
+			choice('d', 'On revient vite.')
 		]
 	},
 	{
@@ -132,8 +132,8 @@ export const cards: Card[] = [
 		choices: [
 			choice('a', 'C’est donc ben gênant.', true),
 			choice('b', 'C’est donc ben le fun.'),
-			choice('c', 'C’est pas grave.'),
-			choice('d', 'C’est fermé.')
+			choice('c', 'C’est donc ben gentil.'),
+			choice('d', 'C’est pas si grave.')
 		]
 	},
 	{
@@ -145,9 +145,9 @@ export const cards: Card[] = [
 		frenchTarget: 'Je vais te texter.',
 		choices: [
 			choice('a', 'Je vais te texter.', true),
-			choice('b', 'Je vais te laisser.'),
-			choice('c', 'Je vais y aller seul.'),
-			choice('d', 'Je vais me coucher.')
+			choice('b', 'Je viens de te texter.'),
+			choice('c', 'Tu vas me texter.'),
+			choice('d', 'Je vais te laisser.')
 		]
 	},
 	{
@@ -159,9 +159,9 @@ export const cards: Card[] = [
 		frenchTarget: 'On se rejoint où ?',
 		choices: [
 			choice('a', 'On se rejoint où ?', true),
-			choice('b', 'On mange où ?'),
-			choice('c', 'Tu t’appelles comment ?'),
-			choice('d', 'C’est quand, l’examen ?')
+			choice('b', 'On se rejoint quand ?'),
+			choice('c', 'On se sépare où ?'),
+			choice('d', 'On mange ensemble où ?')
 		]
 	},
 	{
@@ -174,8 +174,98 @@ export const cards: Card[] = [
 		choices: [
 			choice('a', 'Je suis partant.', true),
 			choice('b', 'Je suis tanné.'),
-			choice('c', 'Je suis malade.'),
+			choice('c', 'Je suis parti.'),
 			choice('d', 'Je suis contre.')
+		]
+	},
+	{
+		id: 'e13',
+		mode: 'eclair',
+		category: 'tech',
+		difficulty: 2,
+		englishPrompt: 'The Wi-Fi crashed again.',
+		frenchTarget: 'Le Wi-Fi a encore planté.',
+		pronunciationNote: '“Planter” is everyday French tech slang for crashing or freezing.',
+		choices: [
+			choice('a', 'Le Wi-Fi a encore planté.', true),
+			choice('b', 'Le Wi-Fi a enfin démarré.'),
+			choice('c', 'Le Wi-Fi est vraiment rapide.'),
+			choice('d', 'Mon cellulaire a bien chargé.')
+		]
+	},
+	{
+		id: 'e14',
+		mode: 'eclair',
+		category: 'tech',
+		difficulty: 2,
+		englishPrompt: 'You left me on read.',
+		frenchTarget: 'Tu m’as laissé sur « vu ».',
+		pronunciationNote: 'Literally “you left me on seen” — universal teen texting French!',
+		choices: [
+			choice('a', 'Tu m’as laissé sur « vu ».', true),
+			choice('b', 'Tu m’as répondu tout de suite.'),
+			choice('c', 'Tu m’as appelé hier soir.'),
+			choice('d', 'Je t’ai laissé un message vocal.')
+		]
+	},
+	{
+		id: 'e15',
+		mode: 'eclair',
+		category: 'sports',
+		difficulty: 2,
+		englishPrompt: 'We won at the very last second!',
+		frenchTarget: 'On a gagné à la dernière seconde !',
+		pronunciationNote: '“À la dernière seconde” = clutch buzzer-beater moment.',
+		choices: [
+			choice('a', 'On a gagné à la dernière seconde !', true),
+			choice('b', 'On a perdu à la dernière seconde !'),
+			choice('c', 'On a joué dès la première seconde !'),
+			choice('d', 'On a arrêté avant la dernière seconde !')
+		]
+	},
+	{
+		id: 'e16',
+		mode: 'eclair',
+		category: 'plans',
+		difficulty: 2,
+		englishPrompt: 'I’m totally broke this month.',
+		frenchTarget: 'Je suis complètement cassé ce mois-ci.',
+		pronunciationNote: 'In Québec, “être cassé” (literally broken) means having zero money.',
+		choices: [
+			choice('a', 'Je suis complètement cassé ce mois-ci.', true),
+			choice('b', 'Je suis complètement libre ce mois-ci.'),
+			choice('c', 'Je suis déjà payé ce mois-ci.'),
+			choice('d', 'Je suis super occupé ce mois-ci.')
+		]
+	},
+	{
+		id: 'e17',
+		mode: 'eclair',
+		category: 'emotions',
+		difficulty: 2,
+		englishPrompt: 'I’m so embarrassed right now.',
+		frenchTarget: 'J’ai tellement honte en ce moment.',
+		pronunciationNote: 'Remember: French says “avoir honte” (to HAVE shame), not “être honte.”',
+		choices: [
+			choice('a', 'J’ai tellement honte en ce moment.', true),
+			choice('b', 'J’ai tellement hâte en ce moment.'),
+			choice('c', 'J’ai tellement faim en ce moment.'),
+			choice('d', 'J’ai tellement chance en ce moment.')
+		]
+	},
+	{
+		id: 'e18',
+		mode: 'eclair',
+		category: 'food',
+		difficulty: 2,
+		englishPrompt: 'Should we stop at the corner store before heading home?',
+		frenchTarget: 'On passe au dépanneur avant de rentrer ?',
+		pronunciationNote: '“Dépanneur” (or “le dép”) is Québec’s iconic corner snack & drink store.',
+		choices: [
+			choice('a', 'On passe au dépanneur avant de rentrer ?', true),
+			choice('b', 'On reste au dépanneur après le souper ?'),
+			choice('c', 'On travaille au dépanneur toute la nuit ?'),
+			choice('d', 'Le dépanneur est fermé avant huit heures ?')
 		]
 	},
 	{
@@ -257,6 +347,51 @@ export const cards: Card[] = [
 		frenchTarget: 'Ne le dis à personne',
 		tiles: ['Ne', 'le', 'dis', 'à', 'personne'],
 		distractors: ['dit', 'tout', 'le monde']
+	},
+	{
+		id: 'p9',
+		mode: 'phrase',
+		category: 'tech',
+		difficulty: 1,
+		englishPrompt: 'My phone is almost dead.',
+		frenchTarget: 'Mon téléphone est presque mort',
+		pronunciationNote:
+			'Super common teen line — “presque mort” works just like English “almost dead.”',
+		tiles: ['Mon', 'téléphone', 'est', 'presque', 'mort'],
+		distractors: ['Ma', 'chargé', 'trop']
+	},
+	{
+		id: 'p10',
+		mode: 'phrase',
+		category: 'emotions',
+		difficulty: 2,
+		englishPrompt: 'Stop making fun of me.',
+		frenchTarget: 'Arrête de te moquer de moi',
+		pronunciationNote: '“Se moquer de” means to tease or roast someone.',
+		tiles: ['Arrête', 'de', 'te', 'moquer', 'de', 'moi'],
+		distractors: ['parler', 'toi', 'pour']
+	},
+	{
+		id: 'p11',
+		mode: 'phrase',
+		category: 'tech',
+		difficulty: 1,
+		englishPrompt: 'Let’s play a match tonight.',
+		frenchTarget: 'On fait une partie ce soir',
+		pronunciationNote: '“Faire une partie” works for video games, hockey, or board games!',
+		tiles: ['On', 'fait', 'une', 'partie', 'ce', 'soir'],
+		distractors: ['fais', 'un', 'matin']
+	},
+	{
+		id: 'p12',
+		mode: 'phrase',
+		category: 'plans',
+		difficulty: 2,
+		englishPrompt: 'I can’t wait for the weekend.',
+		frenchTarget: 'J’ai trop hâte à la fin de semaine',
+		pronunciationNote: 'In Québec, “fin de semaine” is the everyday word for weekend.',
+		tiles: ['J’ai', 'trop', 'hâte', 'à', 'la', 'fin', 'de', 'semaine'],
+		distractors: ['suis', 'honte', 'le']
 	},
 	{
 		id: 'b1',
@@ -348,6 +483,46 @@ export const cards: Card[] = [
 		englishPrompt: 'What does this Québécois line actually mean?',
 		frenchTarget: 'C’est tiguidou',
 		realMeaning: 'It’s perfect. All good.'
+	},
+	{
+		id: 'b11',
+		mode: 'bluff',
+		category: 'idioms',
+		difficulty: 2,
+		englishPrompt: 'What does this Québec idiom actually mean?',
+		frenchTarget: 'Pelleter des nuages',
+		realMeaning: 'To daydream or chase impossible ideas.',
+		pronunciationNote: 'Literally “to shovel clouds” — classic Québec imagery!'
+	},
+	{
+		id: 'b12',
+		mode: 'bluff',
+		category: 'idioms',
+		difficulty: 2,
+		englishPrompt: 'What does this Québec expression actually mean?',
+		frenchTarget: 'Tirer la pipe à quelqu’un',
+		realMeaning: 'To tease or pull someone’s leg.',
+		pronunciationNote: 'Literally “to pull someone’s pipe” — used when roasting a friend.'
+	},
+	{
+		id: 'b13',
+		mode: 'bluff',
+		category: 'idioms',
+		difficulty: 2,
+		englishPrompt: 'What does this expression actually mean?',
+		frenchTarget: 'Avoir la mèche courte',
+		realMeaning: 'To have a short temper and snap fast.',
+		pronunciationNote: 'Literally “to have a short fuse” — identical mental image to English!'
+	},
+	{
+		id: 'b14',
+		mode: 'bluff',
+		category: 'idioms',
+		difficulty: 1,
+		englishPrompt: 'What does this expression actually mean?',
+		frenchTarget: 'Avoir un chat dans la gorge',
+		realMeaning: 'To have a hoarse or scratchy voice.',
+		pronunciationNote: 'English has a frog in the throat; French has a cat (“un chat”)!'
 	},
 	{
 		id: 't1',
@@ -564,6 +739,358 @@ export const cards: Card[] = [
 		englishPrompt: 'Backpack',
 		frenchTarget: 'le sac à dos',
 		forbidden: ['école', 'livres', 'épaules']
+	},
+	{
+		id: 't25',
+		mode: 'taboo',
+		category: 'tech',
+		difficulty: 1,
+		englishPrompt: 'Cell phone',
+		frenchTarget: 'le téléphone',
+		forbidden: ['appeler', 'écran', 'texto']
+	},
+	{
+		id: 't26',
+		mode: 'taboo',
+		category: 'tech',
+		difficulty: 1,
+		englishPrompt: 'Headphones / earbuds',
+		frenchTarget: 'les écouteurs',
+		forbidden: ['musique', 'oreilles', 'son']
+	},
+	{
+		id: 't27',
+		mode: 'taboo',
+		category: 'tech',
+		difficulty: 1,
+		englishPrompt: 'Video game',
+		frenchTarget: 'le jeu vidéo',
+		forbidden: ['console', 'jouer', 'manette']
+	},
+	{
+		id: 't28',
+		mode: 'taboo',
+		category: 'tech',
+		difficulty: 1,
+		englishPrompt: 'Text message',
+		frenchTarget: 'un texto',
+		forbidden: ['message', 'écrire', 'cellulaire']
+	},
+	{
+		id: 'i1',
+		mode: 'imposter',
+		category: 'food',
+		difficulty: 1,
+		englishPrompt: 'Poutine',
+		frenchTarget: 'la poutine',
+		imposterHint: 'Classic Québec comfort food',
+		pronunciationNote: 'In Québec, “poutine” often sounds like “poo-tsin.”'
+	},
+	{
+		id: 'i2',
+		mode: 'imposter',
+		category: 'winter',
+		difficulty: 1,
+		englishPrompt: 'Beanie / winter knit hat',
+		frenchTarget: 'une tuque',
+		imposterHint: 'Warm winter clothing',
+		pronunciationNote: '“Tuque” is essential Canadian French for a knit beanie.'
+	},
+	{
+		id: 'i3',
+		mode: 'imposter',
+		category: 'food',
+		difficulty: 1,
+		englishPrompt: 'Maple syrup',
+		frenchTarget: 'le sirop d’érable',
+		imposterHint: 'Sweet Canadian breakfast staple'
+	},
+	{
+		id: 'i4',
+		mode: 'imposter',
+		category: 'sports',
+		difficulty: 1,
+		englishPrompt: 'Ice hockey',
+		frenchTarget: 'le hockey sur glace',
+		imposterHint: 'Popular Canadian winter sport'
+	},
+	{
+		id: 'i5',
+		mode: 'imposter',
+		category: 'out',
+		difficulty: 1,
+		englishPrompt: 'Convenience store / corner store',
+		frenchTarget: 'le dépanneur',
+		imposterHint: 'Neighborhood shop you walk to',
+		pronunciationNote: 'Often shortened to “le dép” in Montréal.'
+	},
+	{
+		id: 'i6',
+		mode: 'imposter',
+		category: 'winter',
+		difficulty: 2,
+		englishPrompt: 'Snowstorm',
+		frenchTarget: 'une tempête de neige',
+		imposterHint: 'Extreme winter weather'
+	},
+	{
+		id: 'i7',
+		mode: 'imposter',
+		category: 'travel',
+		difficulty: 1,
+		englishPrompt: 'The subway / metro',
+		frenchTarget: 'le métro',
+		imposterHint: 'City public transit'
+	},
+	{
+		id: 'i8',
+		mode: 'imposter',
+		category: 'food',
+		difficulty: 1,
+		englishPrompt: 'Croissant',
+		frenchTarget: 'un croissant',
+		imposterHint: 'Bakery pastry'
+	},
+	{
+		id: 'i9',
+		mode: 'imposter',
+		category: 'culture',
+		difficulty: 2,
+		englishPrompt: 'Sugar shack',
+		frenchTarget: 'la cabane à sucre',
+		imposterHint: 'Springtime Québec outing'
+	},
+	{
+		id: 'i10',
+		mode: 'imposter',
+		category: 'plans',
+		difficulty: 1,
+		englishPrompt: 'Campfire',
+		frenchTarget: 'un feu de camp',
+		imposterHint: 'Outdoor evening hangout'
+	},
+	{
+		id: 'i11',
+		mode: 'imposter',
+		category: 'school',
+		difficulty: 1,
+		englishPrompt: 'Library',
+		frenchTarget: 'la bibliothèque',
+		imposterHint: 'Quiet place to study or read'
+	},
+	{
+		id: 'i12',
+		mode: 'imposter',
+		category: 'out',
+		difficulty: 2,
+		englishPrompt: 'Summer music festival',
+		frenchTarget: 'un festival d’été',
+		imposterHint: 'Crowded summer entertainment event'
+	},
+	{
+		id: 'i13',
+		mode: 'imposter',
+		category: 'tech',
+		difficulty: 1,
+		englishPrompt: 'Video game controller',
+		frenchTarget: 'une manette',
+		imposterHint: 'Gaming gear you hold in your hands',
+		pronunciationNote: '“Manette” is French for a game controller (PS5, Switch, Xbox).'
+	},
+	{
+		id: 'i14',
+		mode: 'imposter',
+		category: 'tech',
+		difficulty: 1,
+		englishPrompt: 'Wireless earbuds',
+		frenchTarget: 'des écouteurs',
+		imposterHint: 'Everyday audio accessory'
+	},
+	{
+		id: 'i15',
+		mode: 'imposter',
+		category: 'tech',
+		difficulty: 1,
+		englishPrompt: 'Group chat',
+		frenchTarget: 'une discussion de groupe',
+		imposterHint: 'Where friends message all day'
+	},
+	{
+		id: 'i16',
+		mode: 'imposter',
+		category: 'food',
+		difficulty: 1,
+		englishPrompt: 'Bubble tea',
+		frenchTarget: 'un thé aux perles',
+		imposterHint: 'Trendy cold sweet drink'
+	},
+	{
+		id: 's1',
+		mode: 'scattergories',
+		category: 'food',
+		difficulty: 1,
+		englishPrompt: 'In the kitchen & café',
+		frenchTarget: 'À la cuisine',
+		prompts: [
+			'Un fruit ou légume (A fruit or veggie)',
+			'Une boisson (A drink)',
+			'Un plat ou dessert (A dish or dessert)',
+			'Un objet de cuisine (A kitchen item)'
+		]
+	},
+	{
+		id: 's2',
+		mode: 'scattergories',
+		category: 'out',
+		difficulty: 1,
+		englishPrompt: 'Around town',
+		frenchTarget: 'En ville',
+		prompts: [
+			'Un lieu en ville (A place in town)',
+			'Un moyen de transport (Transport)',
+			'Un métier (A job)',
+			'Un vêtement (A piece of clothing)'
+		]
+	},
+	{
+		id: 's3',
+		mode: 'scattergories',
+		category: 'culture',
+		difficulty: 1,
+		englishPrompt: 'Everyday essentials',
+		frenchTarget: 'Le grand classique',
+		prompts: [
+			'Un animal (An animal)',
+			'Un pays ou une ville (A country or city)',
+			'Un aliment (A food)',
+			'Un prénom (A first name)'
+		]
+	},
+	{
+		id: 's4',
+		mode: 'scattergories',
+		category: 'school',
+		difficulty: 1,
+		englishPrompt: 'School & hobbies',
+		frenchTarget: 'À l’école et après',
+		prompts: [
+			'Un objet dans un sac (Item in a bag)',
+			'Une matière ou un loisir (Subject or hobby)',
+			'Un verbe d’action (An action verb)',
+			'Un adjectif (An adjective)'
+		]
+	},
+	{
+		id: 's5',
+		mode: 'scattergories',
+		category: 'winter',
+		difficulty: 2,
+		englishPrompt: 'Seasons & outdoors',
+		frenchTarget: 'Plein air au Québec',
+		prompts: [
+			'Quelque chose dans la nature (In nature)',
+			'Un vêtement ou accessoire (Clothing or gear)',
+			'Un sport ou jeu (A sport or game)',
+			'Un mot lié à la météo (Weather word)'
+		]
+	},
+	{
+		id: 's6',
+		mode: 'scattergories',
+		category: 'plans',
+		difficulty: 2,
+		englishPrompt: 'Weekend hangout',
+		frenchTarget: 'La fin de semaine',
+		prompts: [
+			'Une activité entre amis (Activity with friends)',
+			'Quelque chose qu’on mange en soirée (Party snack)',
+			'Un endroit pour sortir (Place to hang out)',
+			'Un film, chanson ou artiste (Movie, song or artist)'
+		]
+	},
+	{
+		id: 's7',
+		mode: 'scattergories',
+		category: 'family',
+		difficulty: 1,
+		englishPrompt: 'At home',
+		frenchTarget: 'À la maison',
+		prompts: [
+			'Un meuble ou objet (Furniture or household item)',
+			'Une pièce ou endroit (A room or spot)',
+			'Une couleur ou matière (Color or material)',
+			'Un verbe du quotidien (Everyday verb)'
+		]
+	},
+	{
+		id: 's8',
+		mode: 'scattergories',
+		category: 'travel',
+		difficulty: 2,
+		englishPrompt: 'Pack your bags',
+		frenchTarget: 'En voyage',
+		prompts: [
+			'Une destination (A destination)',
+			'Dans la valise (In your suitcase)',
+			'Quelque chose à l’aéroport ou en route (Travel item)',
+			'Une langue ou nationalité (Language or nationality)'
+		]
+	},
+	{
+		id: 's9',
+		mode: 'scattergories',
+		category: 'emotions',
+		difficulty: 2,
+		englishPrompt: 'Feelings & vibes',
+		frenchTarget: 'Humeurs et réactions',
+		prompts: [
+			'Une émotion ou humeur (A feeling or mood)',
+			'Un adjectif pour décrire quelqu’un (Describing someone)',
+			'Quelque chose qui fait sourire (Something fun)',
+			'Un verbe de communication (Talking/reacting verb)'
+		]
+	},
+	{
+		id: 's10',
+		mode: 'scattergories',
+		category: 'tech',
+		difficulty: 2,
+		englishPrompt: 'Modern life',
+		frenchTarget: 'Vie moderne',
+		prompts: [
+			'Un appareil ou outil (A gadget or tool)',
+			'Une marque ou appli (A brand or app)',
+			'Un objet sur un bureau (Something on a desk)',
+			'Un passe-temps (A pastime)'
+		]
+	},
+	{
+		id: 's11',
+		mode: 'scattergories',
+		category: 'tech',
+		difficulty: 2,
+		englishPrompt: 'Online & Gaming',
+		frenchTarget: 'En ligne et gaming',
+		prompts: [
+			'Un jeu vidéo ou personnage (Game or character)',
+			'Quelque chose qu’on fait sur son cell (Phone action)',
+			'Un mot d’argot ou réaction (Slang or reaction)',
+			'Une collation de gamer (Gaming snack)'
+		]
+	},
+	{
+		id: 's12',
+		mode: 'scattergories',
+		category: 'out',
+		difficulty: 1,
+		englishPrompt: 'After school & hangouts',
+		frenchTarget: 'Après l’école',
+		prompts: [
+			'Un endroit où retrouver des amis (Hangout spot)',
+			'Un sport ou jeu d’équipe (Sport or team game)',
+			'Quelque chose à boire ou grignoter (Drink or snack)',
+			'Un style de musique ou artiste (Music genre or artist)'
+		]
 	}
 ];
 

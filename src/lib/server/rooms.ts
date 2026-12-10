@@ -4,7 +4,10 @@ import { HostDirector } from '../game/host';
 import { rulesFor } from '../game/rules';
 import {
 	choicesFor,
+	DEFAULT_SCATTER_LETTERS,
+	imposterClueLeaksWord,
 	levelOf,
+	normFrench,
 	seatCast,
 	seatLabel,
 	startBlock,
@@ -17,33 +20,43 @@ import {
 import {
 	applyStakes,
 	assignTitles,
+	COMEBACK_BONUS,
 	emptyStats,
+	frenchRankFor,
 	isClutch,
 	scoredPoints,
 	speedPoints,
+	SPICY_BONUS_MULTIPLIER,
+	superlativeFor,
 	type TitleStats
 } from '../game/scoring';
-import { clampSettings, roundSecondsFor } from '../game/settings';
-import type {
-	BluffBreakdownItem,
-	Card,
-	CelebrationEvent,
-	CelebrationKind,
-	GameMode,
-	GameSettings,
-	Level,
-	Mode,
-	OptionBreakdownItem,
-	Phase,
-	PronunciationAttempt,
-	PublicPlayer,
-	RecapItem,
-	RevealPlayerBadge,
-	ScoreDelta,
-	Sfx,
-	Snapshot,
-	Stamp,
-	Team
+import { categoryLabel, clampSettings, roundSecondsFor } from '../game/settings';
+import {
+	FRENCH_REACTIONS,
+	type BluffBreakdownItem,
+	type Card,
+	type CelebrationEvent,
+	type CelebrationKind,
+	type GameMode,
+	type GameSettings,
+	type ImposterClueItem,
+	type ImposterSuspectBreakdown,
+	type ImposterView,
+	type Level,
+	type Mode,
+	type OptionBreakdownItem,
+	type Phase,
+	type PronunciationAttempt,
+	type PublicPlayer,
+	type RecapItem,
+	type RevealPlayerBadge,
+	type ScatterCategoryResult,
+	type ScatterView,
+	type ScoreDelta,
+	type Sfx,
+	type Snapshot,
+	type Stamp,
+	type Team
 } from '../game/types';
 import { assemblePile, authorGame, targetCount } from './author';
 import { parseAvatarDataUrl, sanitizeAvatarColor, type AvatarImageType } from './avatar';
@@ -53,8 +66,15 @@ import { getDeck } from './db/decks';
 import { serverEnv } from './env';
 import { playerOrigin } from './origin';
 import { isPronounceConfigured, type PronunciationGrade } from './pronounce';
+import { judgeScatterRound, scoreScatterCategories, type ScatterVerdict } from './scatter-judge';
 
-type Submission = { ms: number; choiceId?: string; tileIds?: string[]; text?: string };
+type Submission = {
+	ms: number;
+	choiceId?: string;
+	tileIds?: string[];
+	text?: string;
+	answers?: string[];
+};
 type Listener = {
 	id: string;
 	kind: 'tv' | 'player' | 'host';
@@ -64,6 +84,7 @@ type Listener = {
 type Player = {
 	id: string;
 	token: string;
+	clientKey: string | null;
 	name: string;
 	avatar: string;
 	avatarColor: string;
@@ -73,14 +94,35 @@ type Player = {
 	connections: number;
 	lastSeenAt: number;
 	score: number;
+	gameScore: number;
 	lastDelta: number;
 	lastWagered: boolean;
 	rankDelta: number;
 	streak: number;
 	stats: TitleStats;
 	reacted: boolean;
+	lastReactAt: number;
+	lastBonusTag: string | null;
+	statLine: string | null;
 	title: string | null;
 };
+
+export class JoinConflictError extends Error {
+	readonly status = 409;
+	constructor(message = 'That name is already taken in this room.') {
+		super(message);
+		this.name = 'JoinConflictError';
+	}
+}
+
+function normalizePlayerName(value: string): string {
+	return value
+		.trim()
+		.normalize('NFD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.replace(/\s+/g, ' ')
+		.toLowerCase();
+}
 
 type RevealPayload = NonNullable<Snapshot['reveal']>;
 
@@ -96,6 +138,15 @@ type MatchHistoryEntry = {
 const AUTO_ADVANCE_SOLO_MS = 8000;
 const AUTO_ADVANCE_BLUFF_MS = 10000;
 const AUTO_ADVANCE_AFTER_MIC_MS = 4000;
+const HOUSE_DECOY_AUTHOR = '__house__';
+const FALLBACK_BLUFF_DECOYS = [
+	'To show up late holding an iced coffee.',
+	'To fall asleep five minutes before dessert.',
+	'To pretend you understood the whole joke.',
+	'To lose your mittens during the first snowstorm.',
+	'To brag about a shortcut that takes twice as long.',
+	'To argue loudly over the last piece of poutine.'
+] as const;
 
 type AvatarBlob = {
 	data: Buffer;
@@ -202,15 +253,25 @@ export class GameRoom {
 	pronunciations: PronunciationAttempt[] = [];
 	deckNote: string | null = null;
 	writing = false;
-	reactions: { id: string; playerId: string; emoji: string }[] = [];
+	reactions: {
+		id: string;
+		playerId: string;
+		emoji: string;
+		label?: string;
+		english?: string;
+		at?: number;
+	}[] = [];
 	titles: { playerId: string; title: string }[] | null = null;
 	reveal: Omit<RevealPayload, 'yourResult'> | null = null;
 	cast: Cast | null = null;
 	private remainingMs = 0;
 	private startedAt = 0;
+	private finishedAt = 0;
 	private limits = 0;
 	private timer: ReturnType<typeof setTimeout> | null = null;
+	private lateRevealTimer: ReturnType<typeof setTimeout> | null = null;
 	private autoAdvanceTimer: ReturnType<typeof setTimeout> | null = null;
+	private static readonly LATE_ANSWER_GRACE_MS = 500;
 	private autoAdvanceRemainingMs = 0;
 	private pronounceHolders = new Set<string>();
 	private celebrationNonce = 0;
@@ -234,6 +295,18 @@ export class GameRoom {
 	>();
 	private votePicks = new Map<string, string>();
 	private votes: { id: string; text: string; authorId: string | null }[] = [];
+	private imposterId: string | null = null;
+	private imposterBag: string[] = [];
+	private imposterClues: ImposterClueItem[] = [];
+	private imposterReveal: ImposterView['reveal'] = null;
+	private scatterLetter = 'A';
+	private scatterUsedLetters = new Set<string>();
+	private scatterDrafts = new Map<string, string[]>();
+	private scatterVerdicts = new Map<string, ScatterVerdict>();
+	private scatterJudgedBy: 'ai' | 'fallback' | 'host' = 'fallback';
+	private scatterCategories: ScatterCategoryResult[] = [];
+	private scatterRoundDeltas = new Map<string, number>();
+	private scatterJudgeSeq = 0;
 	private current: Card | null = null;
 	private seatStreak = 0;
 	private approvedPool: Card[] = [];
@@ -290,7 +363,9 @@ export class GameRoom {
 
 	dispose(): void {
 		this.clearTimer();
+		this.clearLateRevealTimer();
 		this.clearAutoAdvance();
+		this.scatterJudgeSeq += 1;
 		this.abort?.abort();
 		this.abort = null;
 		this.listeners = [];
@@ -312,8 +387,59 @@ export class GameRoom {
 		name: string,
 		avatar: string,
 		level: Level,
-		options: { avatarColor?: string; avatarDataUrl?: string } = {}
-	): { playerId: string; playerToken: string } {
+		options: { avatarColor?: string; avatarDataUrl?: string | null; clientKey?: string } = {}
+	): { playerId: string; playerToken: string; reclaimed?: boolean } {
+		const cleanName = name.trim().replace(/\s+/g, ' ').slice(0, 12) || 'Player';
+		const normalizedName = normalizePlayerName(cleanName);
+		const cleanClientKey =
+			typeof options.clientKey === 'string' && options.clientKey.trim()
+				? options.clientKey.trim().slice(0, 64)
+				: null;
+
+		const existing = cleanClientKey
+			? this.players.find((item) => item.clientKey === cleanClientKey)
+			: undefined;
+
+		if (existing) {
+			existing.lastSeenAt = Date.now();
+			if (this.canEditProfile()) {
+				const collision = this.players.find(
+					(item) => item.id !== existing.id && normalizePlayerName(item.name) === normalizedName
+				);
+				if (collision) {
+					throw new JoinConflictError('That name is already taken in this room.');
+				}
+				existing.name = cleanName;
+				existing.level = level;
+				if (typeof avatar === 'string' && avatar.trim()) {
+					existing.avatar = avatar.trim().slice(0, 8);
+				}
+				if (options.avatarColor !== undefined) {
+					existing.avatarColor = sanitizeAvatarColor(options.avatarColor);
+				}
+				if (options.avatarDataUrl === null) {
+					this.avatarBlobs.delete(existing.id);
+					existing.avatarVersion = 0;
+				} else if (typeof options.avatarDataUrl === 'string' && options.avatarDataUrl.trim()) {
+					const parsed = parseAvatarDataUrl(options.avatarDataUrl);
+					if (parsed) {
+						const nextVersion = existing.avatarVersion + 1;
+						existing.avatarVersion = nextVersion;
+						this.avatarBlobs.set(existing.id, { ...parsed, version: nextVersion });
+					}
+				}
+			}
+			this.broadcast();
+			return { playerId: existing.id, playerToken: existing.token, reclaimed: true };
+		}
+
+		const duplicate = this.players.find(
+			(item) => normalizePlayerName(item.name) === normalizedName
+		);
+		if (duplicate) {
+			throw new JoinConflictError('That name is already taken in this room.');
+		}
+
 		const id = randomUUID();
 		const parsedImage = options.avatarDataUrl ? parseAvatarDataUrl(options.avatarDataUrl) : null;
 		const avatarVersion = parsedImage ? 1 : 0;
@@ -323,7 +449,8 @@ export class GameRoom {
 		const player: Player = {
 			id,
 			token: secret(),
-			name: name.trim().slice(0, 12) || 'Player',
+			clientKey: cleanClientKey,
+			name: cleanName,
 			avatar: avatar || '🦊',
 			avatarColor: sanitizeAvatarColor(options.avatarColor, this.players.length),
 			avatarVersion,
@@ -332,24 +459,42 @@ export class GameRoom {
 			connections: 0,
 			lastSeenAt: Date.now(),
 			score: 0,
+			gameScore: 0,
 			lastDelta: 0,
 			lastWagered: false,
 			rankDelta: 0,
 			streak: 0,
 			stats: emptyStats(),
 			reacted: false,
+			lastReactAt: 0,
+			lastBonusTag: null,
+			statLine: null,
 			title: null
 		};
 		this.players.push(player);
 		this.broadcast();
-		return { playerId: player.id, playerToken: player.token };
+		return { playerId: player.id, playerToken: player.token, reclaimed: false };
+	}
+
+	canEditProfile(): boolean {
+		return this.phase === 'lobby' || this.phase === 'intro' || this.phase === 'results';
+	}
+
+	updateLevel(playerId: string, level: Level): boolean {
+		if (!this.canEditProfile()) return false;
+		const player = this.players.find((item) => item.id === playerId);
+		if (!player) return false;
+		if (player.level === level) return true;
+		player.level = level;
+		this.broadcast();
+		return true;
 	}
 
 	updateAvatar(
 		playerId: string,
 		input: { avatar?: string; avatarColor?: string; avatarDataUrl?: string | null }
 	): boolean {
-		if (this.phase !== 'lobby' && this.phase !== 'intro' && this.phase !== 'results') return false;
+		if (!this.canEditProfile()) return false;
 		const player = this.players.find((item) => item.id === playerId);
 		if (!player) return false;
 		if (typeof input.avatar === 'string' && input.avatar.trim()) {
@@ -424,12 +569,10 @@ export class GameRoom {
 			return;
 		}
 		const next = clampSettings({ ...this.settings, ...patch });
-		this.poster = next.mode;
-		this.settings = next;
-		if (this.phase === 'results') {
-			this.phase = 'lobby';
-			this.clearStageTransient();
+		if (this.phase === 'lobby') {
+			this.poster = next.mode;
 		}
+		this.settings = next;
 		this.broadcast();
 	}
 
@@ -446,15 +589,12 @@ export class GameRoom {
 		if (patch.pronunciation !== undefined) audioPatch.pronunciation = patch.pronunciation;
 		if (Object.keys(audioPatch).length === 0) return;
 		this.settings = clampSettings({ ...this.settings, ...audioPatch });
-		if (
-			patch.autoAdvance !== undefined &&
-			(this.phase === 'reveal' || this.phase === 'bluff-reveal')
-		) {
+		if (patch.autoAdvance !== undefined && this.isRevealPhase()) {
 			if (!this.settings.autoAdvance) {
 				this.clearAutoAdvance();
 			} else if (!this.paused && this.pronounceHolders.size === 0 && !this.autoAdvanceAt) {
 				this.scheduleAutoAdvance(
-					this.phase === 'bluff-reveal' ? AUTO_ADVANCE_BLUFF_MS : AUTO_ADVANCE_SOLO_MS
+					this.phase === 'reveal' ? AUTO_ADVANCE_SOLO_MS : AUTO_ADVANCE_BLUFF_MS
 				);
 			}
 		}
@@ -482,13 +622,17 @@ export class GameRoom {
 		this.clearStageTransient();
 		this.locked = this.players.map((player) => player.id);
 		for (const player of this.players) {
+			player.gameScore = 0;
 			player.stats = emptyStats();
 			player.streak = 0;
 			player.lastDelta = 0;
 			player.lastWagered = false;
 			player.rankDelta = 0;
+			player.lastBonusTag = null;
+			player.statLine = null;
 			player.title = null;
 		}
+		this.previousLeaderId = null;
 		this.titles = null;
 		this.index = 0;
 		this.seat = 0;
@@ -497,6 +641,16 @@ export class GameRoom {
 		this.approvedMixPools = {};
 		this.matchHistory = [];
 		this.wagers.clear();
+		this.imposterId = null;
+		this.imposterBag = [];
+		this.imposterClues = [];
+		this.imposterReveal = null;
+		this.scatterUsedLetters.clear();
+		this.scatterDrafts.clear();
+		this.scatterVerdicts.clear();
+		this.scatterCategories = [];
+		this.scatterRoundDeltas.clear();
+		this.scatterJudgeSeq += 1;
 		if (this.settings.ai && serverEnv('AI_API_KEY')) {
 			void this.writeFresh();
 			return;
@@ -540,16 +694,62 @@ export class GameRoom {
 		else this.draftTileIds.set(playerId, unique);
 	}
 
+	draftScatter(playerId: string, answers: string[]): void {
+		if (
+			this.phase !== 'scatter-write' ||
+			!this.locked.includes(playerId) ||
+			this.submissions.has(playerId) ||
+			!Array.isArray(answers)
+		) {
+			return;
+		}
+		const cleaned = answers
+			.slice(0, 4)
+			.map((val) => (typeof val === 'string' ? val.trim().slice(0, 48) : ''));
+		this.scatterDrafts.set(playerId, cleaned);
+	}
+
+	overrideScatterAnswer(playerId: string, categoryIndex: number, valid: boolean): boolean {
+		if (this.phase !== 'scatter-reveal' || !this.current) return false;
+		if (!this.locked.includes(playerId)) return false;
+		const prompts = this.current.prompts ?? [];
+		if (categoryIndex < 0 || categoryIndex >= prompts.length) return false;
+		const key = `${playerId}:${categoryIndex}`;
+		const existing = this.scatterVerdicts.get(key);
+		if (!existing || !existing.raw.trim()) return false;
+		this.scatterVerdicts.set(key, {
+			...existing,
+			valid,
+			reason: valid ? undefined : 'Rejected by host'
+		});
+		this.scatterJudgedBy = 'host';
+		this.applyScatterScoring(true);
+		if (this.settings.autoAdvance && !this.paused) {
+			this.scheduleAutoAdvance(Math.max(6000, this.autoAdvanceRemainingMs));
+		}
+		this.broadcast();
+		return true;
+	}
+
 	answer(
 		playerId: string,
-		body: { choiceId?: string; tileIds?: string[]; text?: string; wager?: boolean }
-	): void {
-		if (!this.locked.includes(playerId) || this.submissions.has(playerId)) return;
+		body: {
+			choiceId?: string;
+			tileIds?: string[];
+			text?: string;
+			answers?: string[];
+			wager?: boolean;
+			skipBluff?: boolean;
+		}
+	): boolean {
+		// Idempotent: already locked in counts as success so retries don't unlock the phone UI.
+		if (this.submissions.has(playerId)) return true;
+		if (!this.locked.includes(playerId)) return false;
 		const ms = Date.now() - this.startedAt;
 		const mode = this.activeMode();
 		if (this.phase === 'question' && mode === 'eclair' && body.choiceId) {
 			const allowed = this.optionSets.get(playerId) ?? [];
-			if (!allowed.some((choice) => choice.id === body.choiceId)) return;
+			if (!allowed.some((choice) => choice.id === body.choiceId)) return false;
 			if (this.settings.allowWager && body.wager) this.wagers.add(playerId);
 			this.submissions.set(playerId, { ms, choiceId: body.choiceId });
 		} else if (
@@ -561,30 +761,85 @@ export class GameRoom {
 			const allowed = new Set((this.tileSets.get(playerId) ?? []).map((tile) => tile.id));
 			const unique = new Set(body.tileIds);
 			if (unique.size !== body.tileIds.length || body.tileIds.some((id) => !allowed.has(id))) {
-				return;
+				return false;
 			}
 			this.draftTileIds.delete(playerId);
 			if (this.settings.allowWager && body.wager) this.wagers.add(playerId);
 			this.submissions.set(playerId, { ms, tileIds: [...body.tileIds] });
 		} else if (this.phase === 'bluff-write' && body.text?.trim()) {
 			this.submissions.set(playerId, { ms, text: body.text.trim().slice(0, 140) });
-		} else return;
+		} else if (this.phase === 'bluff-write' && this.settings.bluffAssist && body.skipBluff) {
+			this.submissions.set(playerId, { ms, text: '' });
+		} else if (this.phase === 'imposter-clue' && typeof body.text === 'string') {
+			return this.submitImposterClue(playerId, body.text).ok;
+		} else if (this.phase === 'scatter-write' && Array.isArray(body.answers)) {
+			const cleaned = body.answers
+				.slice(0, 4)
+				.map((val) => (typeof val === 'string' ? val.trim().slice(0, 48) : ''));
+			this.scatterDrafts.delete(playerId);
+			this.submissions.set(playerId, { ms, answers: cleaned });
+			if (this.locked.every((id) => this.submissions.has(id))) {
+				void this.judgeScatter();
+				return true;
+			}
+			this.ping('lock');
+			this.broadcast();
+			return true;
+		} else return false;
 		if (this.locked.every((id) => this.submissions.has(id))) {
+			this.clearLateRevealTimer();
 			if (this.phase === 'bluff-write') this.openVote();
 			else this.revealSolo();
-			return;
+			return true;
 		}
 		this.ping('lock');
 		this.broadcast();
+		return true;
+	}
+
+	submitImposterClue(playerId: string, rawText: string): { ok: boolean; error?: string } {
+		if (
+			this.phase !== 'imposter-clue' ||
+			!this.locked.includes(playerId) ||
+			this.submissions.has(playerId)
+		) {
+			return { ok: false, error: 'Clue submission is not open right now.' };
+		}
+		const cleaned = rawText.trim().replace(/\s+/g, ' ').slice(0, 40);
+		if (!cleaned) {
+			return { ok: false, error: 'Type a short clue first.' };
+		}
+		if (this.current && imposterClueLeaksWord(cleaned, this.current.frenchTarget)) {
+			return {
+				ok: false,
+				error: 'Too close! Do not put the secret French word in your clue.'
+			};
+		}
+		const ms = Date.now() - this.startedAt;
+		this.submissions.set(playerId, { ms, text: cleaned });
+		if (this.locked.every((id) => this.submissions.has(id))) {
+			this.openImposterVote();
+			return { ok: true };
+		}
+		this.ping('lock');
+		this.broadcast();
+		return { ok: true };
 	}
 
 	vote(playerId: string, choiceId: string, wager = false): void {
-		if (
-			this.phase !== 'bluff-vote' ||
-			!this.locked.includes(playerId) ||
-			this.votePicks.has(playerId)
-		)
+		if (!this.locked.includes(playerId) || this.votePicks.has(playerId)) return;
+		if (this.phase === 'imposter-vote') {
+			if (choiceId === playerId || !this.locked.includes(choiceId)) return;
+			if (this.settings.allowWager && wager) this.wagers.add(playerId);
+			this.votePicks.set(playerId, choiceId);
+			if (this.locked.every((id) => this.votePicks.has(id))) this.revealImposter();
+			else {
+				this.ping('lock');
+				this.broadcast();
+			}
 			return;
+		}
+		if (this.phase !== 'bluff-vote') return;
 		const choice = this.votes.find((item) => item.id === choiceId);
 		if (!choice || choice.authorId === playerId) return;
 		if (this.settings.allowWager && wager) this.wagers.add(playerId);
@@ -597,7 +852,7 @@ export class GameRoom {
 	}
 
 	setPronounceHold(playerId: string, active: boolean): void {
-		if (this.phase !== 'reveal' && this.phase !== 'bluff-reveal') return;
+		if (!this.isRevealPhase()) return;
 		if (!this.locked.includes(playerId)) return;
 		if (active) {
 			this.pronounceHolders.add(playerId);
@@ -626,26 +881,61 @@ export class GameRoom {
 	}
 
 	react(playerId: string, emoji: string): void {
-		if (this.phase !== 'reveal' && this.phase !== 'bluff-reveal' && this.phase !== 'results')
-			return;
+		const isSocialStage =
+			this.phase === 'lobby' || this.phase === 'intro' || this.phase === 'results';
+		if (!this.isRevealPhase() && !isSocialStage) return;
 		const player = this.players.find((item) => item.id === playerId);
-		if (!player || player.reacted) return;
-		if (!['🔥', '💀', '👏', '🙄'].includes(emoji)) return;
-		player.reacted = true;
-		this.reactions = [...this.reactions, { id: randomUUID(), playerId, emoji }];
+		if (!player) return;
+		const now = Date.now();
+		if (isSocialStage) {
+			if (now - player.lastReactAt < 1500) return;
+			player.lastReactAt = now;
+		} else if (player.reacted) {
+			return;
+		}
+		const sticker = FRENCH_REACTIONS.find((item) => item.id === emoji || item.emoji === emoji);
+		const resolvedEmoji = sticker?.emoji ?? (emoji === '🙄' ? '🙄' : null);
+		if (!resolvedEmoji) return;
+		if (!isSocialStage) player.reacted = true;
+		const nextEntry = {
+			id: randomUUID(),
+			playerId,
+			emoji: resolvedEmoji,
+			label: sticker?.french,
+			english: sticker?.english,
+			at: now
+		};
+		const kept = isSocialStage
+			? this.reactions.filter((r) => !r.at || now - r.at < 8_000).slice(-13)
+			: this.reactions.slice(-13);
+		this.reactions = [...kept, nextEntry];
 		const reactionSfx: Record<string, Sfx> = {
 			'🔥': 'react-fire',
 			'💀': 'react-skull',
 			'👏': 'react-clap',
-			'🙄': 'react-eyeroll'
+			'🙄': 'react-eyeroll',
+			'🤯': 'react-fire',
+			'😤': 'react-skull',
+			'🫶': 'react-clap'
 		};
-		this.ping(reactionSfx[emoji] ?? 'lock');
+		this.ping(reactionSfx[resolvedEmoji] ?? 'lock');
 		this.broadcast();
 	}
 
 	pronounceTargetFor(playerId: string): string | null {
-		if (this.phase !== 'reveal' && this.phase !== 'bluff-reveal') return null;
-		if (this.settings.mode === 'taboo' || !this.settings.pronunciation) return null;
+		if (
+			this.phase !== 'reveal' &&
+			this.phase !== 'bluff-reveal' &&
+			this.phase !== 'imposter-reveal'
+		) {
+			return null;
+		}
+		if (
+			this.settings.mode === 'taboo' ||
+			this.settings.mode === 'scattergories' ||
+			!this.settings.pronunciation
+		)
+			return null;
 		if (!this.current?.frenchTarget) return null;
 		if (!this.locked.includes(playerId) || this.pronounced.has(playerId)) return null;
 		return this.current.frenchTarget;
@@ -662,6 +952,7 @@ export class GameRoom {
 		const prevLeader = this.soleLeaderId();
 		if (grade.passed && grade.bonus > 0) {
 			player.score += grade.bonus;
+			player.gameScore += grade.bonus;
 			player.lastDelta += grade.bonus;
 		}
 		const newLeaderName = this.updateRanksAfterScore(prevRanks, prevLeader);
@@ -715,9 +1006,13 @@ export class GameRoom {
 			this.phase === 'question' ||
 			this.phase === 'bluff-write' ||
 			this.phase === 'bluff-vote' ||
+			this.phase === 'imposter-clue' ||
+			this.phase === 'imposter-vote' ||
+			this.phase === 'scatter-write' ||
 			this.phase === 'taboo'
 		) {
-			this.expire();
+			// Host / remote "next" skips the late-answer grace used by the live timer.
+			this.expire({ immediate: true });
 			return;
 		}
 		if (this.phase === 'reveal') {
@@ -730,12 +1025,18 @@ export class GameRoom {
 			this.openRound();
 			return;
 		}
-		if (this.phase === 'bluff-reveal') {
+		if (
+			this.phase === 'bluff-reveal' ||
+			this.phase === 'imposter-reveal' ||
+			this.phase === 'scatter-reveal'
+		) {
 			this.index += 1;
 			this.openRound();
 			return;
 		}
 		if (this.phase === 'results') {
+			// Guard live rooms against accidental double-tap / auto-advance skipping the podium
+			if (this.liveTimers && Date.now() - this.finishedAt < 2500) return;
 			this.phase = 'lobby';
 			this.poster = null;
 			this.current = null;
@@ -759,7 +1060,7 @@ export class GameRoom {
 	}
 
 	pause(): void {
-		if (this.phase === 'reveal' || this.phase === 'bluff-reveal') {
+		if (this.isRevealPhase()) {
 			if (this.paused) {
 				this.paused = false;
 				if (this.settings.autoAdvance && this.pronounceHolders.size === 0) {
@@ -788,9 +1089,73 @@ export class GameRoom {
 		if (!this.endsAt) return;
 		this.remainingMs = Math.max(0, this.endsAt - Date.now());
 		this.clearTimer();
+		this.clearLateRevealTimer();
 		this.paused = true;
 		this.endsAt = null;
 		this.broadcast();
+	}
+
+	extendTimer(deltaSeconds = 15): boolean {
+		const clampedSeconds = Math.max(-30, Math.min(120, Math.round(deltaSeconds)));
+		const deltaMs = clampedSeconds * 1000;
+		if (deltaMs === 0) return false;
+		if (this.isRevealPhase()) {
+			if (!this.settings.autoAdvance) return false;
+			if (this.paused || this.autoAdvanceAt === null) {
+				this.autoAdvanceRemainingMs = Math.max(
+					2000,
+					(this.autoAdvanceRemainingMs || AUTO_ADVANCE_SOLO_MS) + deltaMs
+				);
+				this.broadcast();
+				return true;
+			}
+			const nextMs = Math.max(2000, this.autoAdvanceAt - Date.now() + deltaMs);
+			this.scheduleAutoAdvance(nextMs);
+			this.broadcast();
+			return true;
+		}
+		if (
+			this.phase !== 'question' &&
+			this.phase !== 'bluff-write' &&
+			this.phase !== 'bluff-vote' &&
+			this.phase !== 'imposter-clue' &&
+			this.phase !== 'imposter-vote' &&
+			this.phase !== 'scatter-write' &&
+			this.phase !== 'taboo'
+		) {
+			return false;
+		}
+		if (this.paused) {
+			this.remainingMs = Math.max(1000, this.remainingMs + deltaMs);
+			this.limits = Math.max(this.limits, this.remainingMs);
+			this.broadcast();
+			return true;
+		}
+		if (this.endsAt === null) return false;
+		const nextRemaining = Math.max(1000, this.endsAt - Date.now() + deltaMs);
+		this.limits = Math.max(this.limits, nextRemaining);
+		this.arm(nextRemaining);
+		this.broadcast();
+		return true;
+	}
+
+	adjustScore(playerId: string, delta: number, scope: 'both' | 'game' | 'room' = 'both'): boolean {
+		const player = this.players.find((item) => item.id === playerId);
+		if (!player || !Number.isFinite(delta)) return false;
+		const clamped = Math.max(-10000, Math.min(10000, Math.round(delta)));
+		if (clamped === 0) return true;
+		const prevRanks = this.rankMap();
+		const prevLeader = this.soleLeaderId();
+		if (scope === 'both' || scope === 'room') {
+			player.score = Math.max(0, player.score + clamped);
+		}
+		if (scope === 'both' || scope === 'game') {
+			player.gameScore = Math.max(0, player.gameScore + clamped);
+		}
+		player.lastDelta = clamped;
+		this.updateRanksAfterScore(prevRanks, prevLeader);
+		this.broadcast();
+		return true;
 	}
 
 	endRound(): void {
@@ -809,9 +1174,12 @@ export class GameRoom {
 	resetScores(): void {
 		for (const player of this.players) {
 			player.score = 0;
+			player.gameScore = 0;
 			player.lastDelta = 0;
 			player.lastWagered = false;
 			player.rankDelta = 0;
+			player.lastBonusTag = null;
+			player.statLine = null;
 			player.title = null;
 		}
 		this.previousLeaderId = null;
@@ -842,6 +1210,40 @@ export class GameRoom {
 			this.seat += 1;
 			this.openSeat();
 			return;
+		}
+		if (
+			(this.phase === 'imposter-clue' || this.phase === 'imposter-vote') &&
+			this.imposterId === playerId
+		) {
+			this.index += 1;
+			this.openRound();
+			return;
+		}
+		if (this.locked.length > 0) {
+			if (this.phase === 'question' && this.locked.every((id) => this.submissions.has(id))) {
+				this.revealSolo();
+				return;
+			}
+			if (this.phase === 'bluff-write' && this.locked.every((id) => this.submissions.has(id))) {
+				this.openVote();
+				return;
+			}
+			if (this.phase === 'bluff-vote' && this.locked.every((id) => this.votePicks.has(id))) {
+				this.revealBluff();
+				return;
+			}
+			if (this.phase === 'imposter-clue' && this.locked.every((id) => this.submissions.has(id))) {
+				this.openImposterVote();
+				return;
+			}
+			if (this.phase === 'imposter-vote' && this.locked.every((id) => this.votePicks.has(id))) {
+				this.revealImposter();
+				return;
+			}
+			if (this.phase === 'scatter-write' && this.locked.every((id) => this.submissions.has(id))) {
+				void this.judgeScatter();
+				return;
+			}
 		}
 		this.broadcast();
 	}
@@ -975,6 +1377,9 @@ export class GameRoom {
 				distractors: card.distractors,
 				realMeaning: card.realMeaning,
 				forbidden: card.forbidden,
+				imposterHint: card.imposterHint,
+				prompts: card.prompts,
+				letters: card.letters,
 				editorNotes: 'Captured from live game AI generation',
 				aiVerified: true
 			}))
@@ -1051,6 +1456,8 @@ export class GameRoom {
 		}
 		const card = this.cards[this.index];
 		if (card?.mode === 'bluff') this.openBluffWrite();
+		else if (card?.mode === 'imposter') this.openImposterClue();
+		else if (card?.mode === 'scattergories') this.openScatterWrite();
 		else this.openQuestion();
 	}
 
@@ -1119,15 +1526,46 @@ export class GameRoom {
 		this.clearTimer();
 		this.hostLine = null;
 		this.pronunciation = null;
+		const realText = this.current?.realMeaning ?? '';
 		const real = {
 			id: randomUUID(),
-			text: this.current?.realMeaning ?? '',
+			text: realText,
 			authorId: null as string | null
 		};
 		this.votes = [real];
+		const usedTexts = new Set<string>([normFrench(realText)].filter(Boolean));
 		for (const [playerId, submission] of this.submissions) {
-			if (!submission.text) continue;
-			this.votes.push({ id: randomUUID(), text: submission.text, authorId: playerId });
+			const lie = submission.text?.trim();
+			if (!lie) continue;
+			const key = normFrench(lie);
+			if (!key || usedTexts.has(key)) continue;
+			usedTexts.add(key);
+			this.votes.push({ id: randomUUID(), text: lie, authorId: playerId });
+		}
+		if (this.settings.bluffAssist) {
+			const desiredVotes = Math.max(3, Math.min(4, this.locked.length + 1));
+			if (this.votes.length < desiredVotes) {
+				const decoyPool = [
+					...this.cards
+						.filter((card) => card.mode === 'bluff' && card.id !== this.current?.id)
+						.map((card) => card.realMeaning ?? ''),
+					...this.approvedPool
+						.filter((card) => card.mode === 'bluff' && card.id !== this.current?.id)
+						.map((card) => card.realMeaning ?? ''),
+					...houseCards('bluff').map((card) => card.realMeaning ?? ''),
+					...FALLBACK_BLUFF_DECOYS
+				]
+					.map((entry) => entry.trim())
+					.filter(Boolean)
+					.sort(() => Math.random() - 0.5);
+				for (const decoy of decoyPool) {
+					if (this.votes.length >= desiredVotes) break;
+					const key = normFrench(decoy);
+					if (!key || usedTexts.has(key)) continue;
+					usedTexts.add(key);
+					this.votes.push({ id: randomUUID(), text: decoy, authorId: HOUSE_DECOY_AUTHOR });
+				}
+			}
 		}
 		this.votes.sort(() => Math.random() - 0.5);
 		this.phase = 'bluff-vote';
@@ -1137,13 +1575,435 @@ export class GameRoom {
 		this.broadcast();
 	}
 
+	private pickNextImposter(): string | null {
+		const eligible = this.locked.filter((id) => this.players.some((p) => p.id === id));
+		if (eligible.length === 0) return null;
+		this.imposterBag = this.imposterBag.filter((id) => eligible.includes(id));
+		if (this.imposterBag.length === 0) {
+			const fresh = [...eligible].sort(() => Math.random() - 0.5);
+			if (fresh.length > 1 && fresh[fresh.length - 1] === this.imposterId) {
+				[fresh[0], fresh[fresh.length - 1]] = [fresh[fresh.length - 1], fresh[0]];
+			}
+			this.imposterBag = fresh;
+		}
+		return this.imposterBag.pop() ?? eligible[0];
+	}
+
+	private openImposterClue(): void {
+		const card = this.cards[this.index];
+		if (!card) {
+			this.finish();
+			return;
+		}
+		this.current = card;
+		this.phase = 'imposter-clue';
+		this.clearStageTransient();
+		this.submissions.clear();
+		this.wagers.clear();
+		this.lastPlayerResults.clear();
+		this.votePicks.clear();
+		this.imposterClues = [];
+		this.imposterReveal = null;
+		this.imposterId = this.pickNextImposter();
+		for (const player of this.players) {
+			player.lastDelta = 0;
+			player.lastWagered = false;
+			player.rankDelta = 0;
+		}
+		this.note = `Round ${this.index + 1} / ${Math.min(this.settings.rounds, this.cards.length)}`;
+		if (this.isFinalRoundNow()) {
+			this.triggerCelebration('finale', 'FINAL ROUND · 2X POINTS', 'Every point counts double!');
+			this.setHostLine(this.host.finale());
+		}
+		this.startedAt = Date.now();
+		this.limits = roundSecondsFor('imposter', this.settings) * 1000;
+		this.arm(this.limits);
+		this.ping('tick');
+		this.broadcast();
+	}
+
+	private openImposterVote(): void {
+		this.clearTimer();
+		this.hostLine = null;
+		this.pronunciation = null;
+		const clues: ImposterClueItem[] = [];
+		for (const id of this.locked) {
+			const player = this.players.find((item) => item.id === id);
+			if (!player) continue;
+			const sub = this.submissions.get(id);
+			clues.push({
+				playerId: player.id,
+				name: player.name,
+				avatar: player.avatar,
+				avatarColor: player.avatarColor,
+				avatarUrl: this.avatarUrlFor(player),
+				clue: sub?.text?.trim() || '(no clue)'
+			});
+		}
+		this.imposterClues = clues.sort(() => Math.random() - 0.5);
+		this.phase = 'imposter-vote';
+		this.startedAt = Date.now();
+		this.limits = this.settings.voteSeconds * 1000;
+		this.arm(this.limits);
+		this.ping('tick');
+		this.broadcast();
+	}
+
+	private revealImposter(): void {
+		this.clearTimer();
+		const card = this.current;
+		if (!card || !this.imposterId) {
+			this.finish();
+			return;
+		}
+		const imposterPlayer = this.players.find((p) => p.id === this.imposterId);
+		if (!imposterPlayer) {
+			this.finish();
+			return;
+		}
+		const mult = this.currentRoundMultiplier();
+		const prevRanks = this.rankMap();
+		const prevLeader = this.soleLeaderId();
+		this.lastPlayerResults.clear();
+		for (const player of this.players) {
+			player.lastDelta = 0;
+			player.lastWagered = false;
+			player.rankDelta = 0;
+		}
+
+		const votersBySuspect = new Map<string, RevealPlayerBadge[]>();
+		for (const id of this.locked) {
+			const voter = this.players.find((p) => p.id === id);
+			const suspectId = this.votePicks.get(id);
+			if (!voter || !suspectId) continue;
+			const wagered = this.settings.allowWager && this.wagers.has(id);
+			const list = votersBySuspect.get(suspectId) ?? [];
+			list.push(this.playerBadge(voter, wagered));
+			votersBySuspect.set(suspectId, list);
+		}
+
+		const imposterVoteCount = votersBySuspect.get(this.imposterId)?.length ?? 0;
+		let maxOtherVotes = 0;
+		for (const [suspectId, list] of votersBySuspect) {
+			if (suspectId !== this.imposterId && list.length > maxOtherVotes) {
+				maxOtherVotes = list.length;
+			}
+		}
+		const caught = imposterVoteCount > 0 && imposterVoteCount > maxOtherVotes;
+
+		const deltas: ScoreDelta[] = [];
+		const outcomes = new Map<string, 'correct' | 'missed'>();
+		let crewCount = 0;
+		let crewRightCount = 0;
+
+		for (const id of this.locked) {
+			const player = this.players.find((item) => item.id === id);
+			if (!player) continue;
+			const wagered = this.settings.allowWager && this.wagers.has(id);
+			player.lastWagered = wagered;
+			const pick = this.votePicks.get(id);
+			const pickedPlayer = pick ? this.players.find((p) => p.id === pick) : undefined;
+			const isImp = id === this.imposterId;
+			let hit = false;
+			let baseEarned = 0;
+
+			if (isImp) {
+				hit = !caught;
+				baseEarned = hit ? this.settings.imposterEscape : 0;
+			} else {
+				crewCount += 1;
+				const spottedImposter = pick === this.imposterId;
+				if (spottedImposter) {
+					crewRightCount += 1;
+					hit = true;
+					baseEarned = caught
+						? this.settings.imposterCatch
+						: Math.round(this.settings.imposterCatch * 0.4);
+				}
+			}
+
+			const staked = applyStakes({
+				baseEarned,
+				roundMultiplier: mult,
+				wagered,
+				hit,
+				currentScore: player.gameScore
+			});
+			player.gameScore = staked.nextScore;
+			player.score = Math.max(0, player.score + staked.delta);
+			player.lastDelta = staked.delta;
+			if (hit) {
+				player.stats.correct += 1;
+				if (wagered) player.stats.wagerWins += 1;
+				outcomes.set(id, 'correct');
+			} else {
+				outcomes.set(id, 'missed');
+				if (pick || isImp) player.stats.wrong += 1;
+				else player.stats.timeouts += 1;
+			}
+			deltas.push({ playerId: id, delta: staked.delta });
+			this.lastPlayerResults.set(id, {
+				correct: hit,
+				delta: staked.delta,
+				submitted: isImp ? 'Imposter' : (pickedPlayer?.name ?? null),
+				timedOut: !isImp && !pick,
+				wagered
+			});
+		}
+
+		this.recordHistory(card, outcomes);
+		const suspects: ImposterSuspectBreakdown[] = this.imposterClues
+			.map((entry) => {
+				const p = this.players.find((item) => item.id === entry.playerId);
+				if (!p) return null;
+				return {
+					player: this.playerBadge(p),
+					clue: entry.clue,
+					isImposter: p.id === this.imposterId,
+					voters: votersBySuspect.get(p.id) ?? []
+				};
+			})
+			.filter((item): item is ImposterSuspectBreakdown => Boolean(item))
+			.sort((a, b) => {
+				if (a.isImposter !== b.isImposter) return a.isImposter ? -1 : 1;
+				return b.voters.length - a.voters.length;
+			});
+
+		this.imposterReveal = {
+			imposter: this.playerBadge(imposterPlayer),
+			caught,
+			secretWord: card.frenchTarget,
+			secretEnglish: card.englishPrompt,
+			suspects
+		};
+
+		const newLeaderName = this.updateRanksAfterScore(prevRanks, prevLeader);
+		this.stamp = caught ? 'CAUGHT' : 'CLEAN';
+		if (newLeaderName) {
+			this.triggerCelebration('lead-change', 'NEW LEADER', `${newLeaderName} takes #1!`);
+		} else if (caught && crewCount >= 2 && crewRightCount === crewCount) {
+			this.triggerCelebration('sweep', 'UNANIMOUS CATCH!', `${imposterPlayer.name} was exposed!`);
+		}
+		this.setHostLine(
+			newLeaderName
+				? this.host.leadChange(newLeaderName)
+				: this.host.imposter({
+						imposterName: imposterPlayer.name,
+						caught,
+						caughtCount: crewRightCount
+					})
+		);
+		this.speak = card.frenchTarget;
+		this.speakRate = 1;
+		this.speakNonce += 1;
+		this.pronunciation = this.settings.pronunciation ? (card.pronunciationNote ?? null) : null;
+		this.pronunciations = [];
+		this.pronounced.clear();
+		this.reveal = {
+			correctText: card.frenchTarget,
+			scores: deltas
+		};
+		this.phase = 'imposter-reveal';
+		this.endsAt = null;
+		this.paused = false;
+		for (const player of this.players) player.reacted = false;
+		this.scheduleAutoAdvance(AUTO_ADVANCE_BLUFF_MS);
+		this.ping(caught ? 'win' : 'wrong');
+		this.broadcast();
+	}
+
+	private scatterPromptCountFor(player: Player, totalPrompts: number): number {
+		const effective = levelOf(this.settings, player.level);
+		return effective === 'chill' ? Math.min(3, totalPrompts) : totalPrompts;
+	}
+
+	private openScatterWrite(): void {
+		const card = this.cards[this.index];
+		if (!card || !card.prompts || card.prompts.length === 0) {
+			this.finish();
+			return;
+		}
+		this.current = card;
+		this.phase = 'scatter-write';
+		this.clearStageTransient();
+		this.submissions.clear();
+		this.wagers.clear();
+		this.lastPlayerResults.clear();
+		this.scatterDrafts.clear();
+		this.scatterVerdicts.clear();
+		this.scatterCategories = [];
+		this.scatterRoundDeltas.clear();
+		this.scatterJudgeSeq += 1;
+		for (const player of this.players) {
+			player.lastDelta = 0;
+			player.lastWagered = false;
+			player.rankDelta = 0;
+		}
+		const letterPool =
+			card.letters && card.letters.length > 0 ? card.letters : [...DEFAULT_SCATTER_LETTERS];
+		let available = letterPool.filter((l) => !this.scatterUsedLetters.has(l));
+		if (available.length === 0) {
+			this.scatterUsedLetters.clear();
+			available = letterPool;
+		}
+		this.scatterLetter = available[Math.floor(Math.random() * available.length)] ?? 'A';
+		this.scatterUsedLetters.add(this.scatterLetter);
+		this.note = `Round ${this.index + 1} / ${Math.min(this.settings.rounds, this.cards.length)}`;
+		if (this.isFinalRoundNow()) {
+			this.triggerCelebration('finale', 'FINAL ROUND · 2X POINTS', 'Every point counts double!');
+			this.setHostLine(this.host.finale());
+		}
+		this.startedAt = Date.now();
+		this.limits = roundSecondsFor('scattergories', this.settings) * 1000;
+		this.arm(this.limits);
+		this.ping('tick');
+		this.broadcast();
+	}
+
+	private async judgeScatter(): Promise<void> {
+		this.clearTimer();
+		const card = this.current;
+		if (!card || !card.prompts) {
+			this.finish();
+			return;
+		}
+		const seq = (this.scatterJudgeSeq += 1);
+		this.phase = 'scatter-judging';
+		this.endsAt = null;
+		this.paused = false;
+		this.broadcast();
+
+		const prompts = card.prompts;
+		const entries: { playerId: string; categoryIndex: number; raw: string }[] = [];
+		for (const id of this.locked) {
+			const player = this.players.find((p) => p.id === id);
+			if (!player) continue;
+			const answers = this.submissions.get(id)?.answers ?? this.scatterDrafts.get(id) ?? [];
+			const maxPrompts = this.scatterPromptCountFor(player, prompts.length);
+			for (let idx = 0; idx < maxPrompts; idx += 1) {
+				entries.push({
+					playerId: id,
+					categoryIndex: idx,
+					raw: answers[idx] ?? ''
+				});
+			}
+		}
+
+		const judged = await judgeScatterRound({
+			letter: this.scatterLetter,
+			prompts,
+			entries,
+			skipAi: !this.liveTimers
+		});
+		if (seq !== this.scatterJudgeSeq || this.phase !== 'scatter-judging') return;
+
+		this.scatterVerdicts = judged.verdicts;
+		this.scatterJudgedBy = judged.judgedBy;
+		this.applyScatterScoring(false);
+		this.phase = 'scatter-reveal';
+		for (const player of this.players) player.reacted = false;
+		this.scheduleAutoAdvance(AUTO_ADVANCE_BLUFF_MS);
+		this.ping(this.players.some((p) => p.lastDelta > 0) ? 'win' : 'wrong');
+		this.broadcast();
+	}
+
+	private applyScatterScoring(isOverride: boolean): void {
+		const card = this.current;
+		if (!card || !card.prompts) return;
+		const mult = this.currentRoundMultiplier();
+		const prevRanks = this.rankMap();
+		const prevLeader = this.soleLeaderId();
+		const prompts = card.prompts;
+
+		const lockedPlayers = this.locked
+			.map((id) => this.players.find((p) => p.id === id))
+			.filter((p): p is Player => Boolean(p));
+
+		const scored = scoreScatterCategories({
+			prompts,
+			players: lockedPlayers.map((p) => ({
+				badge: this.playerBadge(p),
+				promptCount: this.scatterPromptCountFor(p, prompts.length)
+			})),
+			verdicts: this.scatterVerdicts,
+			uniquePoints: this.settings.scatterUnique,
+			roundMultiplier: mult
+		});
+
+		this.scatterCategories = scored.categories;
+		const deltas: ScoreDelta[] = [];
+		let topName: string | undefined;
+		let topPoints = 0;
+		let anyScored = false;
+
+		if (!isOverride) {
+			this.lastPlayerResults.clear();
+			for (const player of this.players) {
+				player.lastDelta = 0;
+				player.lastWagered = false;
+				player.rankDelta = 0;
+			}
+		}
+
+		for (const player of lockedPlayers) {
+			const nextRoundPts = scored.pointsByPlayer.get(player.id) ?? 0;
+			const prevRoundPts = isOverride ? (this.scatterRoundDeltas.get(player.id) ?? 0) : 0;
+			const diff = nextRoundPts - prevRoundPts;
+			this.scatterRoundDeltas.set(player.id, nextRoundPts);
+			player.gameScore = Math.max(0, player.gameScore + diff);
+			player.score = Math.max(0, player.score + diff);
+			player.lastDelta = nextRoundPts;
+			if (!isOverride) {
+				if (nextRoundPts > 0) player.stats.correct += 1;
+				else player.stats.wrong += 1;
+			}
+			deltas.push({ playerId: player.id, delta: nextRoundPts });
+			const validHits = scored.validCountByPlayer.get(player.id) ?? 0;
+			this.lastPlayerResults.set(player.id, {
+				correct: nextRoundPts > 0,
+				delta: nextRoundPts,
+				submitted: `${validHits}/${this.scatterPromptCountFor(player, prompts.length)} valid`,
+				timedOut: false
+			});
+			if (nextRoundPts > 0) anyScored = true;
+			if (nextRoundPts > topPoints) {
+				topPoints = nextRoundPts;
+				topName = player.name;
+			}
+		}
+
+		const newLeaderName = this.updateRanksAfterScore(prevRanks, prevLeader);
+		this.stamp = anyScored ? 'CLEAN' : 'CAUGHT';
+		if (!isOverride && newLeaderName) {
+			this.triggerCelebration('lead-change', 'NEW LEADER', `${newLeaderName} takes #1!`);
+		}
+		if (!isOverride) {
+			this.setHostLine(
+				newLeaderName
+					? this.host.leadChange(newLeaderName)
+					: this.host.scattergories({
+							topName,
+							topPoints,
+							duplicateCount: scored.duplicateCount,
+							anyScored
+						})
+			);
+		}
+		this.reveal = {
+			correctText: `${this.scatterLetter} · ${card.frenchTarget}`,
+			scores: deltas
+		};
+	}
+
 	private revealSolo(): void {
 		this.clearTimer();
+		this.clearLateRevealTimer();
 		const card = this.current;
 		if (!card) return;
 		const mult = this.currentRoundMultiplier();
 		const prevRanks = this.rankMap();
 		const prevLeader = this.soleLeaderId();
+		const underdogs = this.underdogSet();
 		const deltas: ScoreDelta[] = [];
 		const outcomes = new Map<string, 'correct' | 'missed'>();
 		this.lastPlayerResults.clear();
@@ -1151,6 +2011,7 @@ export class GameRoom {
 			player.lastDelta = 0;
 			player.lastWagered = false;
 			player.rankDelta = 0;
+			player.lastBonusTag = null;
 		}
 		let fastest: {
 			playerId: string;
@@ -1177,6 +2038,16 @@ export class GameRoom {
 				});
 			}
 		}
+		const phraseBuckets = new Map<string, OptionBreakdownItem>();
+		const phraseCorrectKey = normFrench(card.frenchTarget) || card.frenchTarget;
+		if (card.mode === 'phrase') {
+			phraseBuckets.set(phraseCorrectKey, {
+				text: card.frenchTarget,
+				correct: true,
+				pickers: []
+			});
+		}
+		const phraseTimedOut: RevealPlayerBadge[] = [];
 		for (const id of this.locked) {
 			const player = this.players.find((item) => item.id === id);
 			if (!player) continue;
@@ -1196,9 +2067,10 @@ export class GameRoom {
 					roundMultiplier: mult,
 					wagered,
 					hit: false,
-					currentScore: player.score
+					currentScore: player.gameScore
 				});
-				player.score = staked.nextScore;
+				player.gameScore = staked.nextScore;
+				player.score = Math.max(0, player.score + staked.delta);
 				player.lastDelta = staked.delta;
 				deltas.push({ playerId: id, delta: staked.delta });
 				this.lastPlayerResults.set(id, {
@@ -1209,6 +2081,9 @@ export class GameRoom {
 					wagered
 				});
 				if (wagered && !wagerBustName) wagerBustName = player.name;
+				if (card.mode === 'phrase') {
+					phraseTimedOut.push(this.playerBadge(player, wagered));
+				}
 				continue;
 			}
 			const submittedText = this.submissionText(player.id, submission);
@@ -1217,6 +2092,16 @@ export class GameRoom {
 				if (bucket) bucket.pickers.push(this.playerBadge(player, wagered));
 			}
 			if (!this.submissionCorrect(player.id, submission)) {
+				if (card.mode === 'phrase' && submittedText) {
+					const key = normFrench(submittedText) || submittedText;
+					const existing = phraseBuckets.get(key) ?? {
+						text: submittedText,
+						correct: false,
+						pickers: []
+					};
+					existing.pickers.push(this.playerBadge(player, wagered));
+					phraseBuckets.set(key, existing);
+				}
 				player.streak = 0;
 				player.stats.wrong += 1;
 				outcomes.set(id, 'missed');
@@ -1225,9 +2110,10 @@ export class GameRoom {
 					roundMultiplier: mult,
 					wagered,
 					hit: false,
-					currentScore: player.score
+					currentScore: player.gameScore
 				});
-				player.score = staked.nextScore;
+				player.gameScore = staked.nextScore;
+				player.score = Math.max(0, player.score + staked.delta);
 				player.lastDelta = staked.delta;
 				deltas.push({ playerId: id, delta: staked.delta });
 				this.lastPlayerResults.set(id, {
@@ -1242,6 +2128,9 @@ export class GameRoom {
 			}
 			player.streak += 1;
 			player.stats.correct += 1;
+			if (card.mode === 'phrase') {
+				phraseBuckets.get(phraseCorrectKey)?.pickers.push(this.playerBadge(player, wagered));
+			}
 			if (wagered) {
 				player.stats.wagerWins += 1;
 				if (!wagerWinName) wagerWinName = player.name;
@@ -1261,15 +2150,25 @@ export class GameRoom {
 				this.limits,
 				this.settings.speedBonus
 			);
-			const basePoints = scoredPoints(raw, player.streak, this.settings.streaks);
+			let basePoints = scoredPoints(raw, player.streak, this.settings.streaks);
+			const effectiveLevel = levelOf(this.settings, player.level);
+			if (this.settings.spicyBonus && effectiveLevel === 'spicy') {
+				basePoints = Math.round(basePoints * SPICY_BONUS_MULTIPLIER);
+				player.lastBonusTag = 'SPICY +25%';
+			}
+			if (underdogs.has(id)) {
+				basePoints += COMEBACK_BONUS;
+				player.lastBonusTag = `COMEBACK +${COMEBACK_BONUS}`;
+			}
 			const staked = applyStakes({
 				baseEarned: basePoints,
 				roundMultiplier: mult,
 				wagered,
 				hit: true,
-				currentScore: player.score
+				currentScore: player.gameScore
 			});
-			player.score = staked.nextScore;
+			player.gameScore = staked.nextScore;
+			player.score = Math.max(0, player.score + staked.delta);
 			player.lastDelta = staked.delta;
 			deltas.push({ playerId: id, delta: staked.delta });
 			this.lastPlayerResults.set(id, {
@@ -1332,11 +2231,28 @@ export class GameRoom {
 		this.pronunciation = this.settings.pronunciation ? (card.pronunciationNote ?? null) : null;
 		this.pronunciations = [];
 		this.pronounced.clear();
+		let optionBreakdown: OptionBreakdownItem[] | undefined;
+		if (card.mode === 'eclair') {
+			optionBreakdown = [...eclairBuckets.values()];
+		} else if (card.mode === 'phrase') {
+			const entries = [...phraseBuckets.values()].sort((a, b) => {
+				if (a.correct !== b.correct) return a.correct ? -1 : 1;
+				return b.pickers.length - a.pickers.length;
+			});
+			if (phraseTimedOut.length > 0) {
+				entries.push({
+					text: 'No answer (timed out)',
+					correct: false,
+					pickers: phraseTimedOut
+				});
+			}
+			optionBreakdown = entries;
+		}
 		this.reveal = {
 			correctText: card.frenchTarget,
 			scores: deltas,
 			fastest,
-			optionBreakdown: card.mode === 'eclair' ? [...eclairBuckets.values()] : undefined
+			optionBreakdown
 		};
 		this.phase = 'reveal';
 		this.endsAt = null;
@@ -1373,7 +2289,7 @@ export class GameRoom {
 				list.push(this.playerBadge(player, wagered));
 				votersByVoteId.set(chosen.id, list);
 			}
-			if (chosen?.authorId && chosen.authorId !== id) {
+			if (chosen?.authorId && chosen.authorId !== HOUSE_DECOY_AUTHOR && chosen.authorId !== id) {
 				foolCounts.set(chosen.authorId, (foolCounts.get(chosen.authorId) ?? 0) + 1);
 			}
 		}
@@ -1394,7 +2310,7 @@ export class GameRoom {
 				roundMultiplier: mult,
 				wagered,
 				hit: foundTruth,
-				currentScore: player.score
+				currentScore: player.gameScore
 			});
 			if (foundTruth) {
 				player.stats.correct += 1;
@@ -1410,13 +2326,16 @@ export class GameRoom {
 			const fools = foolCounts.get(id) ?? 0;
 			const foolPoints = fools * this.settings.bluffFool * mult;
 			player.stats.fooled += fools;
-			const totalDelta = truthStaked.delta + foolPoints;
-			player.score = Math.max(0, player.score + totalDelta);
-			player.lastDelta = totalDelta;
-			deltas.push({ playerId: id, delta: totalDelta });
+			const rawDelta = truthStaked.delta + foolPoints;
+			const nextGameScore = Math.max(0, player.gameScore + rawDelta);
+			const appliedDelta = nextGameScore - player.gameScore;
+			player.gameScore = nextGameScore;
+			player.score = Math.max(0, player.score + appliedDelta);
+			player.lastDelta = appliedDelta;
+			deltas.push({ playerId: id, delta: appliedDelta });
 			this.lastPlayerResults.set(id, {
 				correct: foundTruth,
-				delta: totalDelta,
+				delta: appliedDelta,
 				submitted: chosen?.text ?? null,
 				timedOut: !pick,
 				wagered
@@ -1432,13 +2351,16 @@ export class GameRoom {
 		const bluffBreakdown: BluffBreakdownItem[] = this.votes
 			.map((vote) => {
 				const isTruth = vote.authorId === null;
-				const authorPlayer = vote.authorId
-					? this.players.find((item) => item.id === vote.authorId)
-					: undefined;
+				const authorPlayer =
+					vote.authorId && vote.authorId !== HOUSE_DECOY_AUTHOR
+						? this.players.find((item) => item.id === vote.authorId)
+						: undefined;
 				const pickers = votersByVoteId.get(vote.id) ?? [];
 				const pointsEarned = isTruth
 					? this.settings.bluffTruth * mult
-					: pickers.length * this.settings.bluffFool * mult;
+					: authorPlayer
+						? pickers.length * this.settings.bluffFool * mult
+						: 0;
 				return {
 					id: vote.id,
 					text: vote.text,
@@ -1547,6 +2469,7 @@ export class GameRoom {
 			const player = this.players.find((item) => item.id === id);
 			if (!player) continue;
 			player.score += points;
+			player.gameScore += points;
 			player.lastDelta = points;
 			player.stats.correct += 1;
 			if (id === this.cast.guesserId) player.stats.tabooWon += 1;
@@ -1576,6 +2499,7 @@ export class GameRoom {
 			const player = this.players.find((item) => item.id === id);
 			if (!player) continue;
 			player.score -= this.settings.tabooPenalty;
+			player.gameScore -= this.settings.tabooPenalty;
 			player.lastDelta = -this.settings.tabooPenalty;
 			player.stats.wrong += 1;
 		}
@@ -1591,8 +2515,10 @@ export class GameRoom {
 		this.clearTimer();
 		this.clearAutoAdvance();
 		this.clearStageTransient();
+		this.scatterJudgeSeq += 1;
 		this.writing = false;
 		this.phase = 'results';
+		this.finishedAt = Date.now();
 		this.endsAt = null;
 		this.paused = false;
 		this.cast = null;
@@ -1602,25 +2528,32 @@ export class GameRoom {
 		);
 		for (const title of this.titles) {
 			const player = this.players.find((item) => item.id === title.playerId);
-			if (player) player.title = title.title;
+			if (player) {
+				player.title = title.title;
+				player.statLine = superlativeFor(player.stats, player.level);
+			}
 		}
-		const ranked = [...this.players].sort((a, b) => b.score - a.score);
+		const ranked = [...this.players].sort((a, b) => b.gameScore - a.gameScore || b.score - a.score);
 		const top = ranked[0];
 		const second = ranked[1];
-		const tied = Boolean(top && second && top.score === second.score && top.score > 0);
+		const tied = Boolean(top && second && top.gameScore === second.gameScore && top.gameScore > 0);
 		const closeFinish = Boolean(
-			top && second && top.score > second.score && top.score - second.score <= 500
+			top && second && top.gameScore > second.gameScore && top.gameScore - second.gameScore <= 500
 		);
-		if (top && top.score > 0) {
+		if (top) {
 			this.triggerCelebration(
 				'podium',
-				tied ? 'DEAD HEAT!' : `${top.name.toUpperCase()} WINS!`,
-				`${top.score} pts`
+				top.gameScore > 0
+					? tied
+						? 'DEAD HEAT!'
+						: `${top.name.toUpperCase()} WINS!`
+					: 'FINAL PODIUM!',
+				top.gameScore > 0 ? `${top.gameScore} pts` : 'Ready for a rematch?'
 			);
 		}
 		this.setHostLine(
 			this.host.results({
-				winnerName: top && top.score > 0 ? top.name : undefined,
+				winnerName: top && top.gameScore > 0 ? top.name : undefined,
 				tied,
 				closeFinish,
 				solo: this.players.length <= 1
@@ -1630,11 +2563,31 @@ export class GameRoom {
 		this.broadcast();
 	}
 
-	private expire(): void {
+	private expire(opts: { immediate?: boolean } = {}): void {
 		if (this.paused) return;
-		if (this.phase === 'question') this.revealSolo();
-		else if (this.phase === 'bluff-write') this.openVote();
+		if (this.phase === 'question') {
+			// Give in-flight "Lock it" requests a short window after the clock hits 0.
+			// Without this, a correct lock can land in reveal and be silently dropped,
+			// then a stale draft (or timeout) grades the player wrong.
+			if (opts.immediate || !this.liveTimers) {
+				this.revealSolo();
+				return;
+			}
+			if (this.lateRevealTimer) return;
+			this.clearTimer();
+			this.endsAt = Date.now();
+			this.broadcast();
+			this.lateRevealTimer = setTimeout(() => {
+				this.lateRevealTimer = null;
+				if (this.phase === 'question') this.revealSolo();
+			}, GameRoom.LATE_ANSWER_GRACE_MS);
+			return;
+		}
+		if (this.phase === 'bluff-write') this.openVote();
 		else if (this.phase === 'bluff-vote') this.revealBluff();
+		else if (this.phase === 'imposter-clue') this.openImposterVote();
+		else if (this.phase === 'imposter-vote') this.revealImposter();
+		else if (this.phase === 'scatter-write') void this.judgeScatter();
 		else if (this.phase === 'taboo') {
 			this.clearTimer();
 			this.clearStageTransient();
@@ -1707,6 +2660,11 @@ export class GameRoom {
 		this.timer = null;
 	}
 
+	private clearLateRevealTimer(): void {
+		if (this.lateRevealTimer) clearTimeout(this.lateRevealTimer);
+		this.lateRevealTimer = null;
+	}
+
 	private ping(sfx: Sfx): void {
 		if (!this.settings.sound) return;
 		this.sfx = sfx;
@@ -1736,6 +2694,10 @@ export class GameRoom {
 		}
 	}
 
+	private activeScoreOf(player: { score: number; gameScore: number }): number {
+		return this.phase === 'lobby' ? player.score : player.gameScore;
+	}
+
 	private sharedSnapshotState(): {
 		players: PublicPlayer[];
 		leaderId: string | null;
@@ -1744,11 +2706,15 @@ export class GameRoom {
 		const players = this.publicPlayers();
 		let topPlayer: PublicPlayer | null = null;
 		for (const player of players) {
-			if (!topPlayer || player.score > topPlayer.score) topPlayer = player;
+			const val = this.activeScoreOf(player);
+			const topVal = topPlayer ? this.activeScoreOf(topPlayer) : -Infinity;
+			if (!topPlayer || val > topVal || (val === topVal && player.score > topPlayer.score)) {
+				topPlayer = player;
+			}
 		}
 		return {
 			players,
-			leaderId: topPlayer && topPlayer.score > 0 ? topPlayer.id : null,
+			leaderId: topPlayer && this.activeScoreOf(topPlayer) > 0 ? topPlayer.id : null,
 			startBlock: startBlock(this.settings.mode, this.seatPlayers())
 		};
 	}
@@ -1791,18 +2757,29 @@ export class GameRoom {
 		}
 		const playingTaboo =
 			roundMode === 'taboo' && (this.phase === 'taboo' || this.phase === 'reveal');
-		const revealingPhase = this.phase === 'reveal' || this.phase === 'bluff-reveal';
+		const playingImposter =
+			this.phase === 'imposter-clue' ||
+			this.phase === 'imposter-vote' ||
+			this.phase === 'imposter-reveal';
+		const revealingPhase = this.isRevealPhase();
 		const isFinalRound = this.isFinalRoundNow();
 		const autoAdvancePaused = Boolean(
 			this.settings.autoAdvance && revealingPhase && (this.paused || this.pronounceHolders.size > 0)
 		);
+		const youRole = playingTaboo
+			? role
+			: playingImposter && playerId
+				? playerId === this.imposterId
+					? 'imposter'
+					: 'crew'
+				: 'player';
 		return {
 			code: this.code,
 			revision: this.revision,
 			serverNow: Date.now(),
 			phase: this.phase,
 			viewer: kind,
-			you: playerId ? { id: playerId, role: playingTaboo ? role : 'player' } : null,
+			you: playerId ? { id: playerId, role: youRole } : null,
 			players: state.players,
 			leaderId: state.leaderId,
 			poster: this.phase === 'lobby' ? this.poster : null,
@@ -1817,20 +2794,25 @@ export class GameRoom {
 			autoAdvancePaused,
 			paused: this.paused,
 			hostLine: this.hostLine,
-			hostSpeak: kind === 'tv' ? this.hostSpeak : null,
+			hostSpeak:
+				kind === 'tv' ||
+				(kind === 'player' &&
+					(revealingPhase || this.phase === 'results' || this.phase === 'intro'))
+					? this.hostSpeak
+					: null,
 			hostSpeakNonce: this.hostSpeakNonce,
 			stamp: revealingPhase || this.phase === 'taboo' ? this.stamp : null,
 			celebration:
 				this.phase !== 'lobby' && this.phase !== 'writing' && this.phase !== 'intro'
 					? this.celebration
 					: null,
-			speak: kind === 'tv' ? this.speak : null,
+			speak: kind === 'tv' || (kind === 'player' && revealingPhase) ? this.speak : null,
 			speakRate: this.speakRate,
 			speakNonce: this.speakNonce,
-			sfx: kind === 'tv' ? this.sfx : null,
+			sfx: kind === 'tv' || kind === 'player' ? this.sfx : null,
 			sfxNonce: this.sfxNonce,
 			note: this.note,
-			pronunciation: kind === 'tv' && revealingPhase ? this.pronunciation : null,
+			pronunciation: revealingPhase ? this.pronunciation : null,
 			pronounceTarget:
 				kind === 'player' && playerId && isPronounceConfigured()
 					? this.pronounceTargetFor(playerId)
@@ -1847,11 +2829,31 @@ export class GameRoom {
 			tiles,
 			votes,
 			taboo: this.tabooPayload(kind, role),
-			reactions: revealingPhase || this.phase === 'results' ? this.reactions : [],
+			imposter: this.imposterPayload(kind, playerId),
+			scatter: this.scatterPayload(kind, playerId),
+			reactions: revealingPhase
+				? this.reactions.map(({ id, playerId: pid, emoji, label, english }) => ({
+						id,
+						playerId: pid,
+						emoji,
+						label,
+						english
+					}))
+				: this.phase === 'lobby' || this.phase === 'intro' || this.phase === 'results'
+					? this.reactions
+							.filter((r) => !r.at || Date.now() - r.at < 8_000)
+							.map(({ id, playerId: pid, emoji, label, english }) => ({
+								id,
+								playerId: pid,
+								emoji,
+								label,
+								english
+							}))
+					: [],
 			titles: this.titles,
 			recap: kind === 'player' ? this.recapForPlayer(playerId) : null,
 			reveal:
-				(this.phase === 'reveal' || this.phase === 'bluff-reveal') && this.reveal
+				revealingPhase && this.reveal
 					? {
 							...this.reveal,
 							yourResult:
@@ -1862,6 +2864,87 @@ export class GameRoom {
 			pairCode: kind === 'tv' ? this.pairCode : null,
 			claimed: this.claimed,
 			cast: playingTaboo ? this.cast : null
+		};
+	}
+
+	private isRevealPhase(): boolean {
+		return (
+			this.phase === 'reveal' ||
+			this.phase === 'bluff-reveal' ||
+			this.phase === 'imposter-reveal' ||
+			this.phase === 'scatter-reveal'
+		);
+	}
+
+	private imposterPayload(kind: 'tv' | 'player' | 'host', playerId?: string): ImposterView | null {
+		if (
+			this.phase !== 'imposter-clue' &&
+			this.phase !== 'imposter-vote' &&
+			this.phase !== 'imposter-reveal'
+		) {
+			return null;
+		}
+		const card = this.current;
+		if (!card) return null;
+		const isImp = Boolean(playerId && playerId === this.imposterId);
+		const clues = this.phase === 'imposter-clue' ? [] : this.imposterClues;
+		if (this.phase === 'imposter-reveal') {
+			return {
+				isImposter: isImp,
+				secretWord: card.frenchTarget,
+				secretEnglish: card.englishPrompt,
+				clues,
+				reveal: this.imposterReveal
+			};
+		}
+		if (kind !== 'player' || !playerId) {
+			return { isImposter: false, clues };
+		}
+		if (isImp) {
+			const player = this.players.find((item) => item.id === playerId);
+			const effectiveLevel = player ? levelOf(this.settings, player.level) : 'chill';
+			const hint =
+				effectiveLevel === 'chill'
+					? (card.imposterHint ?? categoryLabel(card.category))
+					: categoryLabel(card.category);
+			return { isImposter: true, hint, clues };
+		}
+		return {
+			isImposter: false,
+			secretWord: card.frenchTarget,
+			secretEnglish: card.englishPrompt,
+			clues
+		};
+	}
+
+	private scatterPayload(kind: 'tv' | 'player' | 'host', playerId?: string): ScatterView | null {
+		if (
+			this.phase !== 'scatter-write' &&
+			this.phase !== 'scatter-judging' &&
+			this.phase !== 'scatter-reveal'
+		) {
+			return null;
+		}
+		const card = this.current;
+		if (!card || !card.prompts) return null;
+		const player = playerId ? this.players.find((item) => item.id === playerId) : undefined;
+		const yourPromptCount =
+			kind === 'player' && player
+				? this.scatterPromptCountFor(player, card.prompts.length)
+				: card.prompts.length;
+		return {
+			letter: this.scatterLetter,
+			themeFrench: card.frenchTarget,
+			themeEnglish: card.englishPrompt,
+			prompts: card.prompts,
+			yourPromptCount,
+			judging: this.phase === 'scatter-judging',
+			...(this.phase === 'scatter-reveal'
+				? {
+						judgedBy: this.scatterJudgedBy,
+						categories: this.scatterCategories
+					}
+				: {})
 		};
 	}
 
@@ -1910,7 +2993,9 @@ export class GameRoom {
 	}
 
 	private rankMap(): Map<string, number> {
-		const sorted = [...this.players].sort((a, b) => b.score - a.score);
+		const sorted = [...this.players].sort(
+			(a, b) => this.activeScoreOf(b) - this.activeScoreOf(a) || b.score - a.score
+		);
 		const map = new Map<string, number>();
 		sorted.forEach((player, idx) => {
 			map.set(player.id, idx + 1);
@@ -1920,12 +3005,27 @@ export class GameRoom {
 
 	private soleLeaderId(): string | null {
 		if (this.players.length === 0) return null;
-		const sorted = [...this.players].sort((a, b) => b.score - a.score);
+		const sorted = [...this.players].sort(
+			(a, b) => this.activeScoreOf(b) - this.activeScoreOf(a) || b.score - a.score
+		);
 		const top = sorted[0];
 		const second = sorted[1];
-		if (!top || top.score <= 0) return null;
-		if (second && second.score === top.score) return null;
+		if (!top || this.activeScoreOf(top) <= 0) return null;
+		if (second && this.activeScoreOf(second) === this.activeScoreOf(top)) return null;
 		return top.id;
+	}
+
+	private underdogSet(): Set<string> {
+		const set = new Set<string>();
+		if (this.players.length < 3 || this.index < 1) return set;
+		const sorted = [...this.players].sort((a, b) => b.gameScore - a.gameScore);
+		const topScore = sorted[0]?.gameScore ?? 0;
+		const cutoff = Math.ceil(sorted.length / 2);
+		for (let idx = cutoff; idx < sorted.length; idx += 1) {
+			const p = sorted[idx];
+			if (topScore - p.gameScore >= 500) set.add(p.id);
+		}
+		return set;
 	}
 
 	private updateRanksAfterScore(
@@ -1937,6 +3037,17 @@ export class GameRoom {
 			const before = prevRanks.get(player.id);
 			const after = nextRanks.get(player.id);
 			player.rankDelta = before && after ? before - after : 0;
+			if (player.rankDelta > 0 && after && !player.lastBonusTag) {
+				const passed = this.players.find(
+					(other) =>
+						other.id !== player.id &&
+						(prevRanks.get(other.id) ?? 99) < (before ?? 99) &&
+						(nextRanks.get(other.id) ?? 0) > after
+				);
+				if (passed) {
+					player.lastBonusTag = `PASSED ${passed.name.toUpperCase()}`;
+				}
+			}
 		}
 		const newLeaderId = this.soleLeaderId();
 		const priorLeader = prevLeader ?? this.previousLeaderId;
@@ -1952,7 +3063,12 @@ export class GameRoom {
 	private publicPlayers(): PublicPlayer[] {
 		const now = Date.now();
 		const waiting =
-			this.phase === 'question' || this.phase === 'bluff-write' || this.phase === 'bluff-vote';
+			this.phase === 'question' ||
+			this.phase === 'bluff-write' ||
+			this.phase === 'bluff-vote' ||
+			this.phase === 'imposter-clue' ||
+			this.phase === 'imposter-vote' ||
+			this.phase === 'scatter-write';
 		return this.players.map((player) => ({
 			id: player.id,
 			name: player.name,
@@ -1962,11 +3078,15 @@ export class GameRoom {
 			level: player.level,
 			team: player.team,
 			score: player.score,
+			gameScore: player.gameScore,
 			lastDelta: player.lastDelta,
 			lastWagered: player.lastWagered,
 			rankDelta: player.rankDelta,
 			connected: player.connections > 0 || now - player.lastSeenAt < 35_000,
 			title: player.title,
+			rankTitle: frenchRankFor(player.score).title,
+			statLine: this.phase === 'results' ? player.statLine : null,
+			lastBonusTag: this.isRevealPhase() ? player.lastBonusTag : null,
 			streak: player.streak,
 			lockedIn: waiting && (this.submissions.has(player.id) || this.votePicks.has(player.id))
 		}));
@@ -1991,7 +3111,13 @@ export class GameRoom {
 			this.phase === 'reveal' ||
 			this.phase === 'bluff-write' ||
 			this.phase === 'bluff-vote' ||
-			this.phase === 'bluff-reveal';
+			this.phase === 'bluff-reveal' ||
+			this.phase === 'imposter-clue' ||
+			this.phase === 'imposter-vote' ||
+			this.phase === 'imposter-reveal' ||
+			this.phase === 'scatter-write' ||
+			this.phase === 'scatter-judging' ||
+			this.phase === 'scatter-reveal';
 		if (!activePhase) return false;
 		const total = this.totalPlayableRounds();
 		return total >= 2 && this.index === total - 1;
@@ -2030,6 +3156,7 @@ export class GameRoom {
 		this.reactions = [];
 		for (const player of this.players) {
 			player.reacted = false;
+			player.lastBonusTag = null;
 		}
 	}
 
@@ -2043,7 +3170,7 @@ export class GameRoom {
 
 	private scheduleAutoAdvance(ms: number): void {
 		if (!this.settings.autoAdvance) return;
-		if (this.phase !== 'reveal' && this.phase !== 'bluff-reveal') return;
+		if (!this.isRevealPhase()) return;
 		if (this.autoAdvanceTimer) clearTimeout(this.autoAdvanceTimer);
 		this.autoAdvanceTimer = null;
 		this.autoAdvanceRemainingMs = ms;
@@ -2054,7 +3181,7 @@ export class GameRoom {
 		this.autoAdvanceAt = Date.now() + ms;
 		if (!this.liveTimers) return;
 		this.autoAdvanceTimer = setTimeout(() => {
-			if (this.phase === 'reveal' || this.phase === 'bluff-reveal') {
+			if (this.isRevealPhase()) {
 				this.next();
 			}
 		}, ms);
@@ -2066,7 +3193,14 @@ export class GameRoom {
 	}
 
 	private mixModeCounts(order: Mode[], total: number): Record<Mode, number> {
-		const counts: Record<Mode, number> = { eclair: 0, phrase: 0, bluff: 0, taboo: 0 };
+		const counts: Record<Mode, number> = {
+			eclair: 0,
+			phrase: 0,
+			bluff: 0,
+			taboo: 0,
+			imposter: 0,
+			scattergories: 0
+		};
 		for (let i = 0; i < total; i += 1) {
 			counts[order[i % order.length]] += 1;
 		}
@@ -2082,7 +3216,9 @@ export class GameRoom {
 			eclair: [...(byMode.eclair ?? [])],
 			phrase: [...(byMode.phrase ?? [])],
 			bluff: [...(byMode.bluff ?? [])],
-			taboo: []
+			taboo: [],
+			imposter: [],
+			scattergories: []
 		};
 		const result: Card[] = [];
 		for (let i = 0; i < total; i += 1) {

@@ -42,7 +42,10 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 		tiles: body.tiles !== undefined ? body.tiles : existing.tiles,
 		distractors: body.distractors !== undefined ? body.distractors : existing.distractors,
 		realMeaning: body.realMeaning !== undefined ? body.realMeaning : existing.realMeaning,
-		forbidden: body.forbidden !== undefined ? body.forbidden : existing.forbidden
+		forbidden: body.forbidden !== undefined ? body.forbidden : existing.forbidden,
+		imposterHint: body.imposterHint !== undefined ? body.imposterHint : existing.imposterHint,
+		prompts: body.prompts !== undefined ? body.prompts : existing.prompts,
+		letters: body.letters !== undefined ? body.letters : existing.letters
 	};
 
 	const nextStatus = isCardStatus(body.status) ? body.status : existing.status;
@@ -67,7 +70,10 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 		tiles: cardData.tiles,
 		distractors: cardData.distractors,
 		realMeaning: cardData.realMeaning,
-		forbidden: cardData.forbidden
+		forbidden: cardData.forbidden,
+		imposterHint: cardData.imposterHint,
+		prompts: cardData.prompts,
+		letters: cardData.letters
 	};
 	if (body.deckId !== undefined) {
 		if (body.deckId === null || body.deckId === '') {
@@ -78,7 +84,8 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 		}
 	}
 	if (body.editorNotes !== undefined) {
-		patch.editorNotes = typeof body.editorNotes === 'string' ? body.editorNotes.trim() || null : null;
+		patch.editorNotes =
+			typeof body.editorNotes === 'string' ? body.editorNotes.trim() || null : null;
 	}
 	if (typeof body.aiVerified === 'boolean') {
 		patch.aiVerified = body.aiVerified;

@@ -3,6 +3,7 @@
 	import { CATEGORY_CATALOG } from '#lib/game/settings.ts';
 	import type { CategoryInfo, Choice, Mode } from '#lib/game/types.ts';
 	import {
+		auditEclairDistractors,
 		defaultDraftForMode,
 		tokenizeFrenchPhrase,
 		validateCard
@@ -55,6 +56,16 @@
 				forbidden: card.forbidden
 					? [card.forbidden[0] ?? '', card.forbidden[1] ?? '', card.forbidden[2] ?? '']
 					: ['', '', ''],
+				imposterHint: card.imposterHint ?? '',
+				prompts: card.prompts
+					? [
+							card.prompts[0] ?? '',
+							card.prompts[1] ?? '',
+							card.prompts[2] ?? '',
+							card.prompts[3] ?? ''
+						]
+					: ['', '', '', ''],
+				letters: card.letters ? [...card.letters] : [],
 				editorNotes: card.editorNotes ?? '',
 				aiVerified: card.aiVerified
 			};
@@ -88,6 +99,12 @@
 	} | null>(null);
 
 	const validation = $derived(validateCard(draft));
+	const distractorTips = $derived.by(() => {
+		if (draft.mode !== 'eclair') return [];
+		const list = draft.choices ?? [];
+		if (list.length !== 4 || !list.every((c) => c.text.trim())) return [];
+		return auditEclairDistractors(list, draft.englishPrompt);
+	});
 
 	const eclairChillPreview = $derived.by(() => {
 		if (draft.mode !== 'eclair') return [];
@@ -236,6 +253,20 @@
 				draft.mode === 'taboo' && next.forbidden
 					? [next.forbidden[0] ?? '', next.forbidden[1] ?? '', next.forbidden[2] ?? '']
 					: draft.forbidden,
+			imposterHint:
+				draft.mode === 'imposter' && next.imposterHint !== undefined
+					? next.imposterHint
+					: draft.imposterHint,
+			prompts:
+				draft.mode === 'scattergories' && next.prompts
+					? [
+							next.prompts[0] ?? '',
+							next.prompts[1] ?? '',
+							next.prompts[2] ?? '',
+							next.prompts[3] ?? ''
+						]
+					: draft.prompts,
+			letters: draft.mode === 'scattergories' && next.letters ? [...next.letters] : draft.letters,
 			editorNotes: suggestion.notes || draft.editorNotes,
 			aiVerified: suggestion.action === 'polish' ? suggestion.sure : draft.aiVerified
 		};
@@ -384,6 +415,18 @@
 									{suggestion.card.forbidden.join(', ')}
 								</p>
 							{/if}
+							{#if suggestion.card.imposterHint}
+								<p>
+									<span class="text-paper/55">Imposter hint:</span>
+									{suggestion.card.imposterHint}
+								</p>
+							{/if}
+							{#if suggestion.card.prompts?.length}
+								<p>
+									<span class="text-paper/55">Categories:</span>
+									{suggestion.card.prompts.join(' · ')}
+								</p>
+							{/if}
 							{#if suggestion.card.tiles?.length}
 								<p>
 									<span class="text-paper/55">Tiles:</span>
@@ -415,7 +458,9 @@
 			</section>
 
 			{#if errorMessage}
-				<p class="rounded-xl border border-hot/40 bg-hot/15 px-4 py-3 text-sm font-semibold text-hot">
+				<p
+					class="rounded-xl border border-hot/40 bg-hot/15 px-4 py-3 text-sm font-semibold text-hot"
+				>
 					{errorMessage}
 				</p>
 			{/if}
@@ -432,6 +477,8 @@
 						<option value="phrase">La Phrase (Tiles)</option>
 						<option value="bluff">Le Bluff (Idioms)</option>
 						<option value="taboo">Le Mot Interdit (Taboo)</option>
+						<option value="imposter">L’Imposteur (Secret Word)</option>
+						<option value="scattergories">Le Petit Bac (Categories)</option>
 					</select>
 				</label>
 
@@ -470,7 +517,8 @@
 					<select
 						class="rounded-xl border border-white/15 bg-white/10 px-3 py-2.5 text-sm font-semibold text-paper focus:border-lime focus:outline-none"
 						value={String(draft.difficulty)}
-						onchange={(event) => (draft.difficulty = Number(event.currentTarget.value) as 1 | 2 | 3)}
+						onchange={(event) =>
+							(draft.difficulty = Number(event.currentTarget.value) as 1 | 2 | 3)}
 					>
 						<option value="1">1 · Beginner</option>
 						<option value="2">2 · Everyday</option>
@@ -486,7 +534,11 @@
 							for="french-target-input"
 							class="text-xs font-bold tracking-wider text-paper/75 uppercase"
 						>
-							French Target
+							{draft.mode === 'imposter'
+								? 'Secret French Word'
+								: draft.mode === 'scattergories'
+									? 'French Theme Title'
+									: 'French Target'}
 						</label>
 						<div class="flex gap-1.5">
 							<button
@@ -521,7 +573,11 @@
 						? 'English Gloss'
 						: draft.mode === 'bluff'
 							? 'TV Question Prompt'
-							: 'English Prompt'}
+							: draft.mode === 'imposter'
+								? 'English Meaning'
+								: draft.mode === 'scattergories'
+									? 'English Theme Subtitle'
+									: 'English Prompt'}
 					<input
 						type="text"
 						class="rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-sm text-paper placeholder:text-paper/35 focus:border-lime focus:outline-none"
@@ -573,7 +629,9 @@
 									class="flex-1 rounded-xl border px-3 py-2 text-sm text-paper focus:border-lime focus:outline-none {choice.correct
 										? 'border-lime/50 bg-lime/10 font-semibold'
 										: 'border-white/15 bg-ink/70'}"
-									placeholder={choice.correct ? 'Correct French answer' : `Distractor choice ${idx + 1}`}
+									placeholder={choice.correct
+										? 'Correct French answer'
+										: `Distractor choice ${idx + 1}`}
 									bind:value={choice.text}
 								/>
 							</div>
@@ -590,6 +648,16 @@
 							<span class="font-bold text-hot">Spicy (4 choices):</span> all 4 shuffled
 						</p>
 					</div>
+					{#if distractorTips.length > 0}
+						<div class="rounded-xl border border-gold/40 bg-gold/10 p-3 text-xs text-gold">
+							<p class="font-bold uppercase">Distractor Quality Tip</p>
+							<ul class="mt-1 list-disc space-y-0.5 pl-4">
+								{#each distractorTips as tip, idx (`dtip-${idx}`)}
+									<li>{tip}</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
 				</section>
 			{:else if draft.mode === 'phrase'}
 				<section class="space-y-4 rounded-2xl border border-white/10 bg-white/5 p-4">
@@ -609,7 +677,9 @@
 
 						<div class="mt-2.5 flex flex-wrap gap-2">
 							{#each draft.tiles ?? [] as tile, idx (`tile-${idx}`)}
-								<div class="flex items-center gap-1 rounded-xl border border-lime/40 bg-lime/15 px-2.5 py-1 text-sm font-semibold text-lime">
+								<div
+									class="flex items-center gap-1 rounded-xl border border-lime/40 bg-lime/15 px-2.5 py-1 text-sm font-semibold text-lime"
+								>
 									<button
 										type="button"
 										class="text-xs opacity-70 hover:opacity-100"
@@ -668,7 +738,9 @@
 						</h3>
 						<div class="mt-2 flex flex-wrap gap-2">
 							{#each draft.distractors ?? [] as word, idx (`trap-${idx}`)}
-								<span class="flex items-center gap-1.5 rounded-xl border border-hot/40 bg-hot/15 px-2.5 py-1 text-sm font-semibold text-hot">
+								<span
+									class="flex items-center gap-1.5 rounded-xl border border-hot/40 bg-hot/15 px-2.5 py-1 text-sm font-semibold text-hot"
+								>
 									{word}
 									<button
 										type="button"
@@ -705,22 +777,19 @@
 				</section>
 			{:else if draft.mode === 'bluff'}
 				<section class="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-					<h3 class="text-xs font-bold tracking-wider text-lime uppercase">
-						True Idiom Meaning
-					</h3>
+					<h3 class="text-xs font-bold tracking-wider text-lime uppercase">True Idiom Meaning</h3>
 					<textarea
 						rows="3"
 						class="w-full rounded-xl border border-white/15 bg-ink/80 px-3.5 py-2.5 text-sm text-paper placeholder:text-paper/35 focus:border-lime focus:outline-none"
 						placeholder="The real English meaning mixed in with players' fake lies..."
 						value={draft.realMeaning ?? ''}
-						oninput={(event) => (draft.realMeaning = event.currentTarget.value)}
-					></textarea>
+						oninput={(event) => (draft.realMeaning = event.currentTarget.value)}></textarea>
 					<p class="text-xs text-paper/65">
-						TV shows <strong class="text-paper">{draft.frenchTarget || '...'}</strong> and players
-						invent fake definitions before voting on the real one.
+						TV shows <strong class="text-paper">{draft.frenchTarget || '...'}</strong> and players invent
+						fake definitions before voting on the real one.
 					</p>
 				</section>
-			{:else}
+			{:else if draft.mode === 'taboo'}
 				<section class="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
 					<h3 class="text-xs font-bold tracking-wider text-hot uppercase">
 						3 Forbidden Words (Clue-givers cannot say these)
@@ -741,6 +810,50 @@
 									];
 									next[idx] = event.currentTarget.value;
 									draft.forbidden = next;
+								}}
+							/>
+						{/each}
+					</div>
+				</section>
+			{:else if draft.mode === 'imposter'}
+				<section class="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+					<h3 class="text-xs font-bold tracking-wider text-gold uppercase">
+						Imposter Theme Hint (Shown to Chill Imposter only)
+					</h3>
+					<input
+						type="text"
+						class="w-full rounded-xl border border-gold/40 bg-ink/80 px-3.5 py-2.5 text-sm text-paper placeholder:text-paper/35 focus:border-lime focus:outline-none"
+						placeholder="e.g. Classic Québec comfort food"
+						value={draft.imposterHint ?? ''}
+						oninput={(event) => (draft.imposterHint = event.currentTarget.value)}
+					/>
+					<p class="text-xs text-paper/65">
+						Crewmates see <strong class="text-paper">{draft.frenchTarget || '...'}</strong>; the
+						Imposter only sees this broad hint (Chill) or the category name (Spicy).
+					</p>
+				</section>
+			{:else if draft.mode === 'scattergories'}
+				<section class="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+					<h3 class="text-xs font-bold tracking-wider text-lime uppercase">
+						4 Category Prompts (Chill fills first 3 · Spicy fills all 4)
+					</h3>
+					<div class="grid gap-2">
+						{#each [0, 1, 2, 3] as idx (idx)}
+							<input
+								type="text"
+								aria-label="Category prompt {idx + 1}"
+								class="rounded-xl border border-white/15 bg-ink/80 px-3 py-2 text-sm text-paper placeholder:text-paper/35 focus:border-lime focus:outline-none"
+								placeholder="Category #{idx + 1} (e.g. Un aliment (A food))"
+								value={draft.prompts?.[idx] ?? ''}
+								oninput={(event) => {
+									const next = [
+										draft.prompts?.[0] ?? '',
+										draft.prompts?.[1] ?? '',
+										draft.prompts?.[2] ?? '',
+										draft.prompts?.[3] ?? ''
+									];
+									next[idx] = event.currentTarget.value;
+									draft.prompts = next;
 								}}
 							/>
 						{/each}
@@ -777,7 +890,9 @@
 			</section>
 		</div>
 
-		<footer class="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 px-6 py-4">
+		<footer
+			class="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 px-6 py-4"
+		>
 			<select
 				aria-label="Card status"
 				class="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm font-semibold text-paper"

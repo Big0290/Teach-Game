@@ -1,7 +1,7 @@
 import { houseCards } from '../deck/cards';
 import { normFrench } from '../game/machine';
 import { CATEGORIES, categoryLabel, isCategory } from '../game/settings';
-import { validateCard } from '../game/validation';
+import { findNearDuplicate, validateCard } from '../game/validation';
 import type { Card, Category, GameSettings, Mode } from '../game/types';
 import type { CardDraftInput } from '../studio/types';
 import { serverEnv } from './env';
@@ -35,6 +35,7 @@ export type StudioGenerateResult = {
 	requestedCount: number;
 	draftedCount: number;
 	rejectedCount: number;
+	skippedDuplicates: number;
 	rejectedReasons: string[];
 	waves: number;
 	model: string;
@@ -84,7 +85,8 @@ export function reviewCard(mode: Mode, raw: unknown, note?: EditorNote): Card | 
 	if (!source) return null;
 	const result = validateCard(source, {
 		fallbackMode: mode,
-		fallbackId: `ai-${mode}-${(draftSeq += 1)}`
+		fallbackId: `ai-${mode}-${(draftSeq += 1)}`,
+		strictDistractors: mode === 'eclair'
 	});
 	return result.ok && result.card ? result.card : null;
 }
@@ -196,13 +198,25 @@ function sampleVoice(mode: Mode): Card[] {
 
 function modeSchemaInstruction(mode: Mode): string {
 	if (mode === 'eclair') {
-		return 'Each card needs englishPrompt, frenchTarget, optional pronunciationNote, and 4 choices ([{id:"a",text:"...",correct:true}, ...]). Exactly one choice is correct and its text equals frenchTarget. All 4 choices must be distinct.';
+		return [
+			'Each card needs englishPrompt, frenchTarget, optional pronunciationNote, and 4 choices ([{id:"a",text:"...",correct:true}, ...]).',
+			'Exactly one choice is correct and its text equals frenchTarget. All 4 choices must be distinct.',
+			'HARD DISTRACTOR RULES: (1) All 4 choices MUST share the same terminal punctuation (all end in "?" if frenchTarget is a question, or all end in "." if it is a statement).',
+			'(2) Keep all 4 choices in a very similar length and word-count band.',
+			'(3) NEVER allow a one-word giveaway: reuse the key noun, cognate, or verb structure from frenchTarget across at least 2–3 distractors while twisting tense, pronoun, negation, preposition, or subtle meaning so players must actually read the whole French sentence.'
+		].join(' ');
 	}
 	if (mode === 'phrase') {
 		return 'Each card needs englishPrompt, frenchTarget, optional pronunciationNote, tiles (string[] whose words joined with spaces rebuild frenchTarget), and distractors (2 or 3 plausible French trap words that are not in tiles).';
 	}
 	if (mode === 'bluff') {
 		return 'Each card is a REAL French or Québécois idiom. frenchTarget is the expression. englishPrompt is a short question like "What does this Québécois line actually mean?". realMeaning is the true English meaning. Optional pronunciationNote explaining the imagery or pronunciation. Do not invent fake idioms.';
+	}
+	if (mode === 'imposter') {
+		return 'Each card needs frenchTarget (a vivid, fun French or Québécois noun/phrase that crewmates will give 1–3 word clues about), englishPrompt (clear English translation), imposterHint (a short, broad theme hint in English for the Imposter that does NOT reveal frenchTarget, e.g. "Québec comfort food" or "Winter gear"), and optional pronunciationNote.';
+	}
+	if (mode === 'scattergories') {
+		return 'Each card is a themed French Petit Bac sheet: frenchTarget is a short French theme title (e.g. "À la cuisine"), englishPrompt is the English theme subtitle (e.g. "In the kitchen"), and prompts is an array of EXACTLY 4 distinct bilingual category prompts (e.g. ["Un fruit ou légume (A fruit or veggie)", "Un ustensile (A utensil)", "Un plat (A dish)", "Un verbe de cuisine (A cooking verb)"]).';
 	}
 	return 'Each card needs frenchTarget, an English gloss in englishPrompt, optional pronunciationNote, and forbidden (exactly 3 obvious clue words in French that are distinct and are not frenchTarget or englishPrompt).';
 }
@@ -276,7 +290,8 @@ export function parseStudioBatchResponse(
 			fallbackMode: mode,
 			fallbackId: `studio-ai-${mode}-${index + 1}`,
 			defaultCategory: defaults.category,
-			defaultDifficulty: defaults.difficulty
+			defaultDifficulty: defaults.difficulty,
+			strictDistractors: mode === 'eclair'
 		});
 		if (!validated.ok || !validated.card) {
 			rejectedReasons.push(`Card #${index + 1}: ${validated.errors.join(' ')}`);
@@ -304,6 +319,9 @@ export function parseStudioBatchResponse(
 				distractors: card.distractors,
 				realMeaning: card.realMeaning,
 				forbidden: card.forbidden,
+				imposterHint: card.imposterHint,
+				prompts: card.prompts,
+				letters: card.letters,
 				editorNotes: warningNote,
 				aiVerified: mode === 'bluff' ? sure : noteRow ? sure || ok : false
 			},
@@ -352,7 +370,10 @@ export function parseAssistResponse(
 				tiles: card.tiles,
 				distractors: card.distractors,
 				realMeaning: card.realMeaning,
-				forbidden: card.forbidden
+				forbidden: card.forbidden,
+				imposterHint: card.imposterHint,
+				prompts: card.prompts,
+				letters: card.letters
 			},
 			notes,
 			sure
@@ -395,6 +416,19 @@ export function parseAssistResponse(
 	}
 	if (mode === 'taboo' && Array.isArray(cardSource.forbidden)) {
 		partial.forbidden = cardSource.forbidden.map((t) => text(t)).filter(Boolean);
+	}
+	if (mode === 'imposter' && typeof cardSource.imposterHint === 'string') {
+		partial.imposterHint = text(cardSource.imposterHint);
+	}
+	if (mode === 'scattergories') {
+		if (Array.isArray(cardSource.prompts)) {
+			partial.prompts = cardSource.prompts.map((t) => text(t)).filter(Boolean);
+		}
+		if (Array.isArray(cardSource.letters)) {
+			partial.letters = cardSource.letters
+				.map((t) => text(t).toUpperCase().slice(0, 1))
+				.filter(Boolean);
+		}
 	}
 
 	return {
@@ -533,7 +567,7 @@ async function runSingleWave(
 			{
 				role: 'system',
 				content:
-					'You are a strict Canadian French copy editor. Fix accents, agreement, gender, and natural phrasing. For eclair, ensure exactly 4 unique choices and the correct choice matches frenchTarget. For phrase, ensure tiles join cleanly to frenchTarget and distractors do not overlap tiles. For bluff, set sure=false if you are not 100% certain the idiom is real. For taboo, ensure 3 unique forbidden words none equal to the target. Return JSON {"notes":[{"ok":true,"sure":true,"feedback":"short note","card":{...}}]} with the exact same number of items and order.'
+					'You are a strict Canadian French copy editor. Fix accents, agreement, gender, and natural phrasing. For eclair, ensure exactly 4 unique choices, the correct choice matches frenchTarget, all 4 choices match terminal punctuation (? vs .) and length band, and distractors are plausible near-misses sharing topic keywords (no obvious one-word giveaways—rewrite weak distractors!). For phrase, ensure tiles join cleanly to frenchTarget and distractors do not overlap tiles. For bluff, set sure=false if you are not 100% certain the idiom is real. For taboo, ensure 3 unique forbidden words none equal to the target. For imposter, ensure imposterHint is broad and does not reveal frenchTarget. For scattergories, ensure prompts has exactly 4 distinct bilingual category prompts. Return JSON {"notes":[{"ok":true,"sure":true,"feedback":"short note","card":{...}}]} with the exact same number of items and order.'
 			},
 			{ role: 'user', content: JSON.stringify({ mode: options.mode, cards: list }) }
 		],
@@ -571,6 +605,7 @@ export async function generateStudioBatch(
 	const avoidList = [...(options.avoidTargets ?? [])];
 	const seenTargets = new Set<string>(avoidList.map((t) => normFrench(t)).filter(Boolean));
 	const rejectedReasons: string[] = [];
+	let skippedDuplicates = 0;
 	let totalDrafted = 0;
 	let waves = 0;
 
@@ -584,13 +619,21 @@ export async function generateStudioBatch(
 		let added = 0;
 		for (const item of waveResult.drafts) {
 			if (accepted.length >= count) break;
-			const key = normFrench(item.draft.frenchTarget);
+			const target = item.draft.frenchTarget;
+			const key = normFrench(target);
 			if (!key || seenTargets.has(key)) {
-				rejectedReasons.push(`Duplicate skipped: "${item.draft.frenchTarget}".`);
+				skippedDuplicates += 1;
+				rejectedReasons.push(`Duplicate skipped: "${target}".`);
+				continue;
+			}
+			const nearMatch = findNearDuplicate(target, avoidList);
+			if (nearMatch) {
+				skippedDuplicates += 1;
+				rejectedReasons.push(`Near duplicate skipped: "${target}" (close to "${nearMatch}").`);
 				continue;
 			}
 			seenTargets.add(key);
-			avoidList.push(item.draft.frenchTarget);
+			avoidList.push(target);
 			accepted.push(item);
 			added += 1;
 		}
@@ -663,6 +706,7 @@ export async function generateStudioBatch(
 		requestedCount: count,
 		draftedCount: totalDrafted,
 		rejectedCount: Math.max(0, totalDrafted - finalDrafts.length),
+		skippedDuplicates,
 		rejectedReasons: rejectedReasons.slice(0, 12),
 		waves,
 		model: status.model
@@ -770,7 +814,7 @@ export async function authorGame(
 				{
 					role: 'system',
 					content:
-						'You edit Canadian French. Fix accents, agreement, and gender. Reject a bluff if you will not swear the idiom is real. Reject a taboo card with fewer than 3 forbidden words or a forbidden word that is the target. Return JSON {"notes":[{"ok":true,"sure":true,"card":{...}}]} in the same order.'
+						'You edit Canadian French. Fix accents, agreement, and gender. Reject a bluff if you will not swear the idiom is real. Reject a taboo card with fewer than 3 forbidden words or a forbidden word that is the target. For imposter, ensure imposterHint does not reveal frenchTarget. For scattergories, ensure 4 unique category prompts. Return JSON {"notes":[{"ok":true,"sure":true,"card":{...}}]} in the same order.'
 				},
 				{ role: 'user', content: JSON.stringify({ mode, cards: list }) }
 			],

@@ -7,6 +7,41 @@ export type SavedHost = { code: string; hostToken: string };
 export const TV_KEY = 'chasse-tv';
 export const PLAY_KEY = 'chasse-play';
 export const HOST_KEY = 'chasse-host';
+export const CLIENT_KEY = 'chasse-client-key';
+
+let fallbackClientKey = '';
+
+export function getClientKey(): string {
+	if (fallbackClientKey) return fallbackClientKey;
+	let stored: string | null = null;
+	try {
+		if (typeof localStorage !== 'undefined') stored = localStorage.getItem(CLIENT_KEY);
+	} catch {
+		// Ignore storage access errors.
+	}
+	if (!stored) {
+		try {
+			if (typeof sessionStorage !== 'undefined') stored = sessionStorage.getItem(CLIENT_KEY);
+		} catch {
+			// Ignore storage access errors.
+		}
+	}
+	if (!stored) {
+		stored = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+	}
+	fallbackClientKey = stored;
+	try {
+		if (typeof localStorage !== 'undefined') localStorage.setItem(CLIENT_KEY, stored);
+	} catch {
+		// Ignore storage quota errors.
+	}
+	try {
+		if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(CLIENT_KEY, stored);
+	} catch {
+		// Ignore storage quota errors.
+	}
+	return stored;
+}
 
 /** Long-poll hold time: server wakes instantly on broadcast via waitForChange. */
 const LONG_POLL_WAIT_MS = 12_000;
@@ -251,18 +286,30 @@ export class RoomClient {
 		void connect();
 	}
 
-	async send(code: string, body: Record<string, unknown>): Promise<boolean> {
+	async sendWithResult(
+		code: string,
+		body: Record<string, unknown>
+	): Promise<{ ok: boolean; error?: string }> {
 		try {
 			const res = await fetch(`/api/rooms/${code}/action`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(body)
 			});
-			if (res.ok) this.#nudgePoll?.();
-			return res.ok;
+			if (res.ok) {
+				this.#nudgePoll?.();
+				return { ok: true };
+			}
+			const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+			return { ok: false, error: data.error || data.message || `Action failed (${res.status})` };
 		} catch {
-			return false;
+			return { ok: false, error: 'Network error. Please try again.' };
 		}
+	}
+
+	async send(code: string, body: Record<string, unknown>): Promise<boolean> {
+		const result = await this.sendWithResult(code, body);
+		return result.ok;
 	}
 }
 
@@ -303,9 +350,10 @@ export async function joinRoom(
 	name: string,
 	avatar: string,
 	level: string,
-	extra: { avatarColor?: string; avatarDataUrl?: string | null } = {}
-): Promise<SavedPlay> {
-	const response = await fetch(`/api/rooms/${code}/join`, {
+	extra: { avatarColor?: string; avatarDataUrl?: string | null; clientKey?: string } = {}
+): Promise<SavedPlay & { reclaimed?: boolean }> {
+	const normalizedCode = code.trim().toUpperCase();
+	const response = await fetch(`/api/rooms/${normalizedCode}/join`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({
@@ -313,11 +361,32 @@ export async function joinRoom(
 			avatar,
 			level,
 			avatarColor: extra.avatarColor,
-			avatarDataUrl: extra.avatarDataUrl ?? undefined
+			avatarDataUrl: extra.avatarDataUrl ?? undefined,
+			clientKey: extra.clientKey ?? getClientKey()
 		})
 	});
-	const body = (await response.json()) as { playerId: string; playerToken: string };
-	return { code, playerId: body.playerId, playerToken: body.playerToken };
+	const body = (await response.json().catch(() => ({}))) as {
+		playerId?: string;
+		playerToken?: string;
+		reclaimed?: boolean;
+		error?: string;
+		message?: string;
+	};
+	if (!response.ok || !body.playerId || !body.playerToken) {
+		throw new Error(
+			body.error ||
+				body.message ||
+				(response.status === 404
+					? 'Room not found. Check the 4-letter code.'
+					: `Could not join room (${response.status}).`)
+		);
+	}
+	return {
+		code: normalizedCode,
+		playerId: body.playerId,
+		playerToken: body.playerToken,
+		reclaimed: body.reclaimed
+	};
 }
 
 export function patchSettings(current: GameSettings, patch: Partial<GameSettings>): GameSettings {

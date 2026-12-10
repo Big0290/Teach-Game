@@ -15,7 +15,11 @@ export const RULES_SCRIPTS = {
 	tabooForeheadFranglais:
 		'Le Mot Interdit, forehead style. The guesser holds the phone up so everyone else reads the word and gives clues in Franglais without touching the three forbidden words.',
 	tabooForeheadFrench:
-		'Le Mot Interdit, forehead style, French only. Hold the phone up for your team. Clues must stay in French and avoid the three forbidden words, or the ref buzzes you.'
+		'Le Mot Interdit, forehead style, French only. Hold the phone up for your team. Clues must stay in French and avoid the three forbidden words, or the ref buzzes you.',
+	imposter:
+		'L’Imposteur. Everyone gets the same secret French word on their phone, except one hidden Imposter who only gets a vague hint. Type a short clue without giving the word away, then vote out the fake.',
+	scattergories:
+		'Le Petit Bac. A letter drops on the screen with four French categories. Type one French word per category starting with that letter before time runs out. Unique answers score big, duplicates cancel out.'
 } as const;
 
 export const STATIC_RULES_SCRIPTS: readonly { id: string; label: string; text: string }[] = [
@@ -42,7 +46,9 @@ export const STATIC_RULES_SCRIPTS: readonly { id: string; label: string; text: s
 		id: 'taboo-forehead-french',
 		label: 'Rules: Interdit (Forehead · French Only)',
 		text: RULES_SCRIPTS.tabooForeheadFrench
-	}
+	},
+	{ id: 'imposter', label: 'Rules: L’Imposteur', text: RULES_SCRIPTS.imposter },
+	{ id: 'scattergories', label: 'Rules: Le Petit Bac', text: RULES_SCRIPTS.scattergories }
 ];
 
 function modeTitle(mode: GameMode): string {
@@ -50,6 +56,8 @@ function modeTitle(mode: GameMode): string {
 	if (mode === 'phrase') return 'La Phrase';
 	if (mode === 'bluff') return 'Le Bluff';
 	if (mode === 'taboo') return 'Le Mot Interdit';
+	if (mode === 'imposter') return 'L’Imposteur';
+	if (mode === 'scattergories') return 'Le Petit Bac';
 	return 'Éclair';
 }
 
@@ -97,6 +105,7 @@ export function rulesFor(settings: GameSettings): RulesBriefing {
 		const scoringParts = [
 			`Up to ${settings.basePoints} pts`,
 			settings.speedBonus ? 'speed bonus on' : 'flat scoring',
+			settings.spicyBonus ? 'Spicy +25%' : null,
 			settings.streaks ? 'streak multipliers up to 2x' : null
 		].filter(Boolean);
 		return {
@@ -132,6 +141,7 @@ export function rulesFor(settings: GameSettings): RulesBriefing {
 		const scoringParts = [
 			`Up to ${settings.basePoints} pts`,
 			settings.speedBonus ? 'speed bonus on' : 'flat scoring',
+			settings.spicyBonus ? 'Spicy +25%' : null,
 			settings.streaks ? 'streaks up to 2x' : null
 		].filter(Boolean);
 		return {
@@ -185,6 +195,61 @@ export function rulesFor(settings: GameSettings): RulesBriefing {
 			scoring: `+${settings.bluffTruth} pts for the truth · +${settings.bluffFool} pts per player fooled${extraNote}${pronNote}`,
 			phoneTip: `First write a believable fake English meaning (${settings.seconds}s), then vote for the real one (${settings.voteSeconds}s).`,
 			spokenScript: RULES_SCRIPTS.bluff
+		};
+	}
+
+	if (settings.mode === 'imposter') {
+		return {
+			mode: 'imposter',
+			title: modeTitle('imposter'),
+			tagline: 'One player has no idea what the French word is. Spot the fake.',
+			steps: [
+				{
+					title: 'Check your secret card',
+					detail:
+						'Crewmates see the secret French word and meaning. One hidden Imposter only sees a vague hint.'
+				},
+				{
+					title: 'Send a 1–3 word clue',
+					detail: `Type a clever French or Franglais clue in ${settings.seconds}s — prove you know the word without saying it!`
+				},
+				{
+					title: 'Expose the Imposter',
+					detail: `Read every clue on screen, then vote in ${settings.voteSeconds}s. Catch the Imposter or they steal the round.`
+				}
+			],
+			scoring: `+${settings.imposterCatch} pts to catch · +${settings.imposterEscape} pts if Imposter escapes${extraNote}${pronNote}`,
+			phoneTip:
+				'Look closely at your secret role on your phone. Type a subtle clue, then tap the player whose clue feels off!',
+			spokenScript: RULES_SCRIPTS.imposter
+		};
+	}
+
+	if (settings.mode === 'scattergories') {
+		return {
+			mode: 'scattergories',
+			title: modeTitle('scattergories'),
+			tagline: 'Classic French Petit Bac. One letter, four categories, zero duplicates.',
+			steps: [
+				{
+					title: 'Watch the letter drop',
+					detail:
+						'One starting letter and 4 French categories appear on screen (Chill fills 3, Spicy fills all 4).'
+				},
+				{
+					title: 'Write fast in French',
+					detail: `Type one French word per category starting with that letter in ${settings.seconds}s (leading le/la/un/une are ignored).`
+				},
+				{
+					title: 'Stand out to score',
+					detail:
+						'Unique valid French answers score big. Duplicate answers cancel out, and a perfect sheet earns a +200 bonus!'
+				}
+			],
+			scoring: `+${settings.scatterUnique} pts per unique answer · +200 full-sheet bonus${extraNote}`,
+			phoneTip:
+				'Type one French word per line starting with the round letter. Drafts auto-save even if time runs out!',
+			spokenScript: RULES_SCRIPTS.scattergories
 		};
 	}
 

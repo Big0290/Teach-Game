@@ -8,6 +8,7 @@ export type Cast = { guesserId: string; clueIds: string[]; refereeId: string };
 export function startBlock(mode: GameMode, players: SeatPlayer[]): string | null {
 	if (players.length < 1) return 'Need at least one player.';
 	if (mode === 'bluff' && players.length < 2) return 'Le Bluff needs two players.';
+	if (mode === 'imposter' && players.length < 3) return 'L’Imposteur needs at least 3 players.';
 	if (mode === 'taboo' && players.length < 3) return 'Le Mot Interdit needs at least 3 players.';
 	if (mode === 'taboo' && players.length >= 4) {
 		const a = players.filter((player) => player.team === 'a').length;
@@ -114,8 +115,11 @@ export function normFrench(value: string): string {
 	return value
 		.normalize('NFC')
 		.toLocaleLowerCase('fr')
-		.replace(/[’'`´]/g, "'")
+		.replace(/[’'`´\u02BC]/g, "'")
 		.replace(/'\s+/g, "'")
+		// Rejoin split elisions ("n ai" / "c est" / "qu on") so tile chops still grade.
+		.replace(/\b(qu)\s+(?=\S)/g, "$1'")
+		.replace(/\b([cdjlmnst])\s+(?=\S)/g, "$1'")
 		.replace(/[?.!,;:«»"()…—–]/g, '')
 		.replace(/\s+/g, ' ')
 		.trim();
@@ -123,4 +127,52 @@ export function normFrench(value: string): string {
 
 export function tilesMatch(texts: string[], tiles: string[]): boolean {
 	return normFrench(texts.join(' ')) === normFrench(tiles.join(' '));
+}
+
+export const DEFAULT_SCATTER_LETTERS = [
+	'A',
+	'B',
+	'C',
+	'D',
+	'E',
+	'F',
+	'G',
+	'J',
+	'L',
+	'M',
+	'N',
+	'O',
+	'P',
+	'R',
+	'S',
+	'T',
+	'V'
+] as const;
+
+const FRENCH_LEAD_ARTICLE_RE =
+	/^(?:l'|d'|le\s+|la\s+|les\s+|un\s+|une\s+|des\s+|du\s+|de\s+la\s+|de\s+l')/i;
+
+export function stripLeadingFrenchArticle(value: string): string {
+	return normFrench(value).replace(FRENCH_LEAD_ARTICLE_RE, '').trim();
+}
+
+export function foldAccentLetter(char: string): string {
+	return char
+		.normalize('NFD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toUpperCase();
+}
+
+export function imposterClueLeaksWord(clue: string, secretWord: string): boolean {
+	const normClue = stripLeadingFrenchArticle(clue);
+	const normSecret = stripLeadingFrenchArticle(secretWord);
+	if (!normClue || !normSecret) return false;
+	const asciiClue = foldAccentLetter(normClue);
+	const asciiSecret = foldAccentLetter(normSecret);
+	if (asciiClue === asciiSecret) return true;
+	if (asciiSecret.length >= 4 && asciiClue.includes(asciiSecret)) return true;
+	// Also block repeating a long core word (>=5 chars) from the secret target
+	const clueWords = new Set(asciiClue.split(/[\s'-]+/).filter(Boolean));
+	const secretWords = asciiSecret.split(/[\s'-]+/).filter((w) => w.length >= 5);
+	return secretWords.some((word) => clueWords.has(word));
 }

@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getRoom } from '#lib/server/rooms.ts';
+import { isLevel } from '#lib/game/settings.ts';
 import type { GameSettings, Team } from '#lib/game/types.ts';
 
 export const POST: RequestHandler = async ({ params, request }) => {
@@ -14,16 +15,24 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		settings?: Partial<GameSettings>;
 		choiceId?: string;
 		tileIds?: string[];
+		answers?: string[];
 		text?: string;
 		wager?: boolean;
+		skipBluff?: boolean;
 		active?: boolean;
 		emoji?: string;
 		verb?: 'got' | 'pass' | 'buzz';
 		playerId?: string;
+		categoryIndex?: number;
+		valid?: boolean;
 		teams?: Record<string, Team>;
 		avatar?: string;
 		avatarColor?: string;
 		avatarDataUrl?: string | null;
+		level?: string;
+		seconds?: number;
+		delta?: number;
+		scope?: 'both' | 'game' | 'room';
 	};
 	const player = body.playerToken ? room.playerByToken(body.playerToken) : undefined;
 	const host = body.hostToken && body.hostToken === room.hostToken;
@@ -50,18 +59,51 @@ export const POST: RequestHandler = async ({ params, request }) => {
 			room.skipWriting();
 			break;
 		case 'draft':
-			if (!player || !Array.isArray(body.tileIds)) error(403, 'Player only');
-			room.draftTiles(player.id, body.tileIds);
-			break;
-		case 'answer':
 			if (!player) error(403, 'Player only');
-			room.answer(player.id, {
+			if (Array.isArray(body.answers)) room.draftScatter(player.id, body.answers);
+			else if (Array.isArray(body.tileIds)) room.draftTiles(player.id, body.tileIds);
+			else error(400, 'Draft payload required');
+			break;
+		case 'answer': {
+			if (!player) error(403, 'Player only');
+			if (room.phase === 'imposter-clue') {
+				const res = room.submitImposterClue(player.id, body.text ?? '');
+				if (!res.ok) {
+					return json({ ok: false, error: res.error ?? 'Invalid clue.' }, { status: 422 });
+				}
+				break;
+			}
+			const accepted = room.answer(player.id, {
 				choiceId: body.choiceId,
 				tileIds: body.tileIds,
+				answers: body.answers,
 				text: body.text,
-				wager: body.wager === true
+				wager: body.wager === true,
+				skipBluff: body.skipBluff === true
 			});
+			if (!accepted) {
+				return json(
+					{
+						ok: false,
+						error: 'Answer was not accepted — check your tiles and lock in again.'
+					},
+					{ status: 409 }
+				);
+			}
 			break;
+		}
+		case 'scatter-override': {
+			if (
+				!host ||
+				!body.playerId ||
+				typeof body.categoryIndex !== 'number' ||
+				typeof body.valid !== 'boolean'
+			) {
+				error(403, 'Host only');
+			}
+			room.overrideScatterAnswer(body.playerId, body.categoryIndex, body.valid);
+			break;
+		}
 		case 'vote':
 			if (!player || !body.choiceId) error(403, 'Player only');
 			room.vote(player.id, body.choiceId, body.wager === true);
@@ -95,6 +137,18 @@ export const POST: RequestHandler = async ({ params, request }) => {
 			if (!host) error(403, 'Host only');
 			room.pause();
 			break;
+		case 'extend-timer':
+			if (!host) error(403, 'Host only');
+			room.extendTimer(typeof body.seconds === 'number' ? body.seconds : 15);
+			break;
+		case 'adjust-score':
+			if (!host || !body.playerId || typeof body.delta !== 'number') error(403, 'Host only');
+			room.adjustScore(
+				body.playerId,
+				body.delta,
+				body.scope === 'game' || body.scope === 'room' ? body.scope : 'both'
+			);
+			break;
 		case 'end':
 			if (!host) error(403, 'Host only');
 			room.endRound();
@@ -107,14 +161,41 @@ export const POST: RequestHandler = async ({ params, request }) => {
 			if (!host || !body.playerId) error(403, 'Host only');
 			room.remove(body.playerId);
 			break;
-		case 'avatar':
+		case 'avatar': {
 			if (!player) error(403, 'Player only');
-			room.updateAvatar(player.id, {
+			if (!room.canEditProfile()) {
+				return json(
+					{ ok: false, error: 'Avatar can only be updated in the lobby, intro, or results.' },
+					{ status: 409 }
+				);
+			}
+			const saved = room.updateAvatar(player.id, {
 				avatar: body.avatar,
 				avatarColor: body.avatarColor,
 				avatarDataUrl: body.avatarDataUrl
 			});
+			if (!saved) {
+				return json(
+					{ ok: false, error: 'Could not save avatar image. Try a preset or smaller photo.' },
+					{ status: 422 }
+				);
+			}
 			break;
+		}
+		case 'level': {
+			if (!player) error(403, 'Player only');
+			if (!isLevel(body.level)) error(400, 'Valid difficulty level required');
+			if (!room.canEditProfile()) {
+				return json(
+					{ ok: false, error: 'Difficulty can only be changed between games.' },
+					{ status: 409 }
+				);
+			}
+			if (!room.updateLevel(player.id, body.level)) {
+				return json({ ok: false, error: 'Could not update difficulty.' }, { status: 422 });
+			}
+			break;
+		}
 		default:
 			error(400, 'Unknown action');
 	}

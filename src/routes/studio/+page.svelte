@@ -24,7 +24,9 @@
 		{ id: 'eclair', label: 'Éclair', subtitle: 'Speed 4-choice' },
 		{ id: 'phrase', label: 'La Phrase', subtitle: 'Word tiles' },
 		{ id: 'bluff', label: 'Le Bluff', subtitle: 'Real idioms' },
-		{ id: 'taboo', label: 'Le Mot Interdit', subtitle: 'Taboo words' }
+		{ id: 'taboo', label: 'Le Mot Interdit', subtitle: 'Taboo words' },
+		{ id: 'imposter', label: 'L’Imposteur', subtitle: 'Secret word & clues' },
+		{ id: 'scattergories', label: 'Le Petit Bac', subtitle: 'Letter categories' }
 	];
 
 	let studioTab = $state<'cards' | 'audio'>('cards');
@@ -101,10 +103,17 @@
 		counts.eclair.approved +
 			counts.phrase.approved +
 			counts.bluff.approved +
-			counts.taboo.approved
+			counts.taboo.approved +
+			counts.imposter.approved +
+			counts.scattergories.approved
 	);
 	const totalDrafts = $derived(
-		counts.eclair.draft + counts.phrase.draft + counts.bluff.draft + counts.taboo.draft
+		counts.eclair.draft +
+			counts.phrase.draft +
+			counts.bluff.draft +
+			counts.taboo.draft +
+			counts.imposter.draft +
+			counts.scattergories.draft
 	);
 
 	function showToast(message: string) {
@@ -400,7 +409,10 @@
 			tiles: card.tiles,
 			distractors: card.distractors,
 			realMeaning: card.realMeaning,
-			forbidden: card.forbidden
+			forbidden: card.forbidden,
+			imposterHint: card.imposterHint,
+			prompts: card.prompts,
+			letters: card.letters
 		}));
 		const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
 		const url = URL.createObjectURL(blob);
@@ -472,8 +484,7 @@
 		errorBanner = '';
 		prewarming = true;
 		try {
-			const voices =
-				prewarmVoice === 'both' ? ['fr-CA', 'fr-FR'] : [prewarmVoice];
+			const voices = prewarmVoice === 'both' ? ['fr-CA', 'fr-FR'] : [prewarmVoice];
 			const res = await fetch('/api/studio/tts/prewarm', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -606,7 +617,9 @@
 
 	{#if studioTab === 'audio'}
 		{#if toast}
-			<div class="mt-4 rounded-2xl border border-lime/40 bg-lime/15 px-4 py-3 text-sm font-bold text-lime">
+			<div
+				class="mt-4 rounded-2xl border border-lime/40 bg-lime/15 px-4 py-3 text-sm font-bold text-lime"
+			>
 				{toast}
 			</div>
 		{/if}
@@ -614,224 +627,232 @@
 			<AudioStudio onToast={showToast} />
 		</div>
 	{:else}
-	<section class="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-ink/60 px-4 py-3">
-		<div class="flex flex-wrap items-center gap-1.5">
-			<span class="mr-1 text-[11px] font-bold tracking-wider text-paper/55 uppercase">
-				Card Sets:
-			</span>
-			<button
-				type="button"
-				aria-pressed={activeDeckFilter === 'all'}
-				class="rounded-full px-3 py-1.5 text-xs font-bold transition {activeDeckFilter === 'all'
-					? 'bg-lime text-ink'
-					: 'bg-white/10 text-paper/80 hover:bg-white/15'}"
-				onclick={() => {
-					activeDeckFilter = 'all';
-					selectedIds = [];
-					void loadCards();
-				}}
-			>
-				All Sets
-			</button>
-			{#each decks as deck (deck.id)}
+		<section
+			class="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-ink/60 px-4 py-3"
+		>
+			<div class="flex flex-wrap items-center gap-1.5">
+				<span class="mr-1 text-[11px] font-bold tracking-wider text-paper/55 uppercase">
+					Card Sets:
+				</span>
 				<button
 					type="button"
-					aria-pressed={activeDeckFilter === deck.id}
-					class="rounded-full px-3 py-1.5 text-xs font-bold transition {activeDeckFilter === deck.id
+					aria-pressed={activeDeckFilter === 'all'}
+					class="rounded-full px-3 py-1.5 text-xs font-bold transition {activeDeckFilter === 'all'
 						? 'bg-lime text-ink'
 						: 'bg-white/10 text-paper/80 hover:bg-white/15'}"
 					onclick={() => {
-						activeDeckFilter = deck.id;
+						activeDeckFilter = 'all';
 						selectedIds = [];
 						void loadCards();
 					}}
 				>
-					{deck.name} ({deck.approvedCards}/{deck.totalCards})
+					All Sets
 				</button>
-			{/each}
-			<button
-				type="button"
-				aria-pressed={activeDeckFilter === 'none'}
-				class="rounded-full px-3 py-1.5 text-xs font-bold transition {activeDeckFilter === 'none'
-					? 'bg-lime text-ink'
-					: 'bg-white/10 text-paper/75 hover:bg-white/15'}"
-				onclick={() => {
-					activeDeckFilter = 'none';
-					selectedIds = [];
-					void loadCards();
-				}}
-			>
-				Unassigned
-			</button>
-		</div>
-
-		<div class="flex flex-wrap items-center gap-2">
-			{#if activeDeckObj}
-				<button
-					type="button"
-					class="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-paper/85 hover:bg-white/15"
-					onclick={() => openEditDeck(activeDeckObj)}
-				>
-					Edit Set
-				</button>
-			{/if}
-			<button
-				type="button"
-				class="rounded-xl border border-lime/40 bg-lime/15 px-3 py-1.5 text-xs font-bold text-lime hover:bg-lime/25"
-				onclick={openCreateDeck}
-			>
-				+ New Set
-			</button>
-		</div>
-	</section>
-
-	<section class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-		{#each MODES as mode (mode.id)}
-			{@const bucket = counts[mode.id]}
-			{@const isActive = activeMode === mode.id}
-			<button
-				type="button"
-				aria-pressed={isActive}
-				class="rounded-2xl border p-4 text-left transition {isActive
-					? 'border-lime bg-lime/15 shadow-lg'
-					: 'border-white/10 bg-ink/60 hover:border-white/25'}"
-				onclick={() => selectMode(mode.id)}
-			>
-				<div class="flex items-center justify-between gap-2">
-					<span class="text-lg font-extrabold {isActive ? 'text-lime' : 'text-paper'}">
-						{mode.label}
-					</span>
-					{#if bucket.draft > 0}
-						<span class="rounded-full bg-gold px-2.5 py-0.5 text-[11px] font-extrabold text-ink">
-							{bucket.draft} draft{bucket.draft === 1 ? '' : 's'}
-						</span>
-					{/if}
-				</div>
-				<p class="mt-0.5 text-xs text-paper/65">{mode.subtitle}</p>
-				<p class="mt-3 text-xs font-semibold text-paper/85">
-					<span class="text-lime">{bucket.approved} live</span> · {bucket.total} total
-				</p>
-			</button>
-		{/each}
-	</section>
-
-	<section class="mt-5 flex flex-wrap items-center justify-between gap-3">
-		<div class="flex flex-wrap items-center gap-2">
-			<button
-				type="button"
-				class="rounded-xl bg-lime px-4 py-2.5 text-sm font-extrabold text-ink shadow transition hover:brightness-105"
-				onclick={() => (generatorOpen = true)}
-			>
-				+ Generate with AI
-			</button>
-			<button
-				type="button"
-				class="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold text-paper transition hover:bg-white/15"
-				onclick={() => {
-					editingCard = null;
-					editorOpen = true;
-				}}
-			>
-				+ New Manual Card
-			</button>
-			<button
-				type="button"
-				class="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold text-paper transition hover:bg-white/15 disabled:opacity-40"
-				disabled={!tts.configured}
-				title={tts.configured
-					? 'Pre-generate and cache ElevenLabs audio for approved cards'
-					: 'Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_FR_CA in .env to enable'}
-				onclick={() => (prewarmOpen = true)}
-			>
-				Pre-generate Audio
-			</button>
-			{#if counts[activeMode].draft > 0 && statusFilter !== 'draft'}
-				<button
-					type="button"
-					class="rounded-xl border border-gold/40 bg-gold/15 px-3.5 py-2.5 text-xs font-bold text-gold hover:bg-gold/25"
-					onclick={() => handleFilterChange({ status: 'draft' })}
-				>
-					Review {counts[activeMode].draft} Draft{counts[activeMode].draft === 1 ? '' : 's'}
-				</button>
-			{/if}
-		</div>
-
-		{#if runs.length > 0}
-			<div class="flex flex-wrap items-center gap-1.5">
-				<span class="text-[11px] font-bold tracking-wider text-paper/50 uppercase">
-					Recent AI Batches:
-				</span>
-				{#each runs.slice(0, 4) as run (run.id)}
+				{#each decks as deck (deck.id)}
 					<button
 						type="button"
-						class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition {activeRunId ===
-						run.id
-							? 'border-lime bg-lime/20 text-lime'
-							: 'border-white/15 bg-white/5 text-paper/75 hover:border-white/30'}"
+						aria-pressed={activeDeckFilter === deck.id}
+						class="rounded-full px-3 py-1.5 text-xs font-bold transition {activeDeckFilter ===
+						deck.id
+							? 'bg-lime text-ink'
+							: 'bg-white/10 text-paper/80 hover:bg-white/15'}"
 						onclick={() => {
-							activeRunId = activeRunId === run.id ? null : run.id;
-							statusFilter = 'all';
+							activeDeckFilter = deck.id;
+							selectedIds = [];
 							void loadCards();
 						}}
 					>
-						#{run.id} {run.topic ? run.topic.slice(0, 22) : categoryLabel(run.category, categories)} ({run.acceptedCount})
+						{deck.name} ({deck.approvedCards}/{deck.totalCards})
 					</button>
 				{/each}
+				<button
+					type="button"
+					aria-pressed={activeDeckFilter === 'none'}
+					class="rounded-full px-3 py-1.5 text-xs font-bold transition {activeDeckFilter === 'none'
+						? 'bg-lime text-ink'
+						: 'bg-white/10 text-paper/75 hover:bg-white/15'}"
+					onclick={() => {
+						activeDeckFilter = 'none';
+						selectedIds = [];
+						void loadCards();
+					}}
+				>
+					Unassigned
+				</button>
+			</div>
+
+			<div class="flex flex-wrap items-center gap-2">
+				{#if activeDeckObj}
+					<button
+						type="button"
+						class="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-bold text-paper/85 hover:bg-white/15"
+						onclick={() => openEditDeck(activeDeckObj)}
+					>
+						Edit Set
+					</button>
+				{/if}
+				<button
+					type="button"
+					class="rounded-xl border border-lime/40 bg-lime/15 px-3 py-1.5 text-xs font-bold text-lime hover:bg-lime/25"
+					onclick={openCreateDeck}
+				>
+					+ New Set
+				</button>
+			</div>
+		</section>
+
+		<section class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+			{#each MODES as mode (mode.id)}
+				{@const bucket = counts[mode.id]}
+				{@const isActive = activeMode === mode.id}
+				<button
+					type="button"
+					aria-pressed={isActive}
+					class="rounded-2xl border p-4 text-left transition {isActive
+						? 'border-lime bg-lime/15 shadow-lg'
+						: 'border-white/10 bg-ink/60 hover:border-white/25'}"
+					onclick={() => selectMode(mode.id)}
+				>
+					<div class="flex items-center justify-between gap-2">
+						<span class="text-lg font-extrabold {isActive ? 'text-lime' : 'text-paper'}">
+							{mode.label}
+						</span>
+						{#if bucket.draft > 0}
+							<span class="rounded-full bg-gold px-2.5 py-0.5 text-[11px] font-extrabold text-ink">
+								{bucket.draft} draft{bucket.draft === 1 ? '' : 's'}
+							</span>
+						{/if}
+					</div>
+					<p class="mt-0.5 text-xs text-paper/65">{mode.subtitle}</p>
+					<p class="mt-3 text-xs font-semibold text-paper/85">
+						<span class="text-lime">{bucket.approved} live</span> · {bucket.total} total
+					</p>
+				</button>
+			{/each}
+		</section>
+
+		<section class="mt-5 flex flex-wrap items-center justify-between gap-3">
+			<div class="flex flex-wrap items-center gap-2">
+				<button
+					type="button"
+					class="rounded-xl bg-lime px-4 py-2.5 text-sm font-extrabold text-ink shadow transition hover:brightness-105"
+					onclick={() => (generatorOpen = true)}
+				>
+					+ Generate with AI
+				</button>
+				<button
+					type="button"
+					class="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold text-paper transition hover:bg-white/15"
+					onclick={() => {
+						editingCard = null;
+						editorOpen = true;
+					}}
+				>
+					+ New Manual Card
+				</button>
+				<button
+					type="button"
+					class="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold text-paper transition hover:bg-white/15 disabled:opacity-40"
+					disabled={!tts.configured}
+					title={tts.configured
+						? 'Pre-generate and cache ElevenLabs audio for approved cards'
+						: 'Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_FR_CA in .env to enable'}
+					onclick={() => (prewarmOpen = true)}
+				>
+					Pre-generate Audio
+				</button>
+				{#if counts[activeMode].draft > 0 && statusFilter !== 'draft'}
+					<button
+						type="button"
+						class="rounded-xl border border-gold/40 bg-gold/15 px-3.5 py-2.5 text-xs font-bold text-gold hover:bg-gold/25"
+						onclick={() => handleFilterChange({ status: 'draft' })}
+					>
+						Review {counts[activeMode].draft} Draft{counts[activeMode].draft === 1 ? '' : 's'}
+					</button>
+				{/if}
+			</div>
+
+			{#if runs.length > 0}
+				<div class="flex flex-wrap items-center gap-1.5">
+					<span class="text-[11px] font-bold tracking-wider text-paper/50 uppercase">
+						Recent AI Batches:
+					</span>
+					{#each runs.slice(0, 4) as run (run.id)}
+						<button
+							type="button"
+							class="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition {activeRunId ===
+							run.id
+								? 'border-lime bg-lime/20 text-lime'
+								: 'border-white/15 bg-white/5 text-paper/75 hover:border-white/30'}"
+							onclick={() => {
+								activeRunId = activeRunId === run.id ? null : run.id;
+								statusFilter = 'all';
+								void loadCards();
+							}}
+						>
+							#{run.id}
+							{run.topic ? run.topic.slice(0, 22) : categoryLabel(run.category, categories)} ({run.acceptedCount})
+						</button>
+					{/each}
+				</div>
+			{/if}
+		</section>
+
+		{#if errorBanner}
+			<div
+				class="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-hot/40 bg-hot/15 px-4 py-3 text-sm font-semibold text-hot"
+			>
+				<span>{errorBanner}</span>
+				<button type="button" class="text-xs underline" onclick={() => (errorBanner = '')}>
+					Dismiss
+				</button>
 			</div>
 		{/if}
-	</section>
 
-	{#if errorBanner}
-		<div class="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-hot/40 bg-hot/15 px-4 py-3 text-sm font-semibold text-hot">
-			<span>{errorBanner}</span>
-			<button type="button" class="text-xs underline" onclick={() => (errorBanner = '')}>
-				Dismiss
-			</button>
-		</div>
-	{/if}
+		{#if toast}
+			<div
+				class="mt-4 rounded-2xl border border-lime/40 bg-lime/15 px-4 py-3 text-sm font-bold text-lime"
+			>
+				{toast}
+			</div>
+		{/if}
 
-	{#if toast}
-		<div class="mt-4 rounded-2xl border border-lime/40 bg-lime/15 px-4 py-3 text-sm font-bold text-lime">
-			{toast}
-		</div>
-	{/if}
-
-	<main class="mt-4 pb-16">
-		<CardList
-			{cards}
-			{total}
-			{loading}
-			{selectedIds}
-			{decks}
-			{categories}
-			{statusFilter}
-			{categoryFilter}
-			{difficultyFilter}
-			{sourceFilter}
-			{search}
-			{activeRun}
-			ttsConfigured={tts.configured}
-			onFilterChange={handleFilterChange}
-			onToggleSelect={toggleSelect}
-			onToggleSelectAll={toggleSelectAll}
-			onClearSelection={() => (selectedIds = [])}
-			onEdit={(card: StudioCard) => {
-				editingCard = card;
-				editorOpen = true;
-			}}
-			onQuickStatus={quickStatus}
-			onDelete={deleteSingle}
-			onBulkAction={runBulkAction}
-			onBulkAssignDeck={assignSelectedToDeck}
-			onClearRun={() => {
-				activeRunId = null;
-				void loadCards();
-			}}
-			onSpoken={() => {
-				if (tts.configured) void loadCards();
-			}}
-		/>
-	</main>
+		<main class="mt-4 pb-16">
+			<CardList
+				{cards}
+				{total}
+				{loading}
+				{selectedIds}
+				{decks}
+				{categories}
+				{statusFilter}
+				{categoryFilter}
+				{difficultyFilter}
+				{sourceFilter}
+				{search}
+				{activeRun}
+				ttsConfigured={tts.configured}
+				onFilterChange={handleFilterChange}
+				onToggleSelect={toggleSelect}
+				onToggleSelectAll={toggleSelectAll}
+				onClearSelection={() => (selectedIds = [])}
+				onEdit={(card: StudioCard) => {
+					editingCard = card;
+					editorOpen = true;
+				}}
+				onQuickStatus={quickStatus}
+				onDelete={deleteSingle}
+				onBulkAction={runBulkAction}
+				onBulkAssignDeck={assignSelectedToDeck}
+				onClearRun={() => {
+					activeRunId = null;
+					void loadCards();
+				}}
+				onSpoken={() => {
+					if (tts.configured) void loadCards();
+				}}
+			/>
+		</main>
 	{/if}
 </div>
 
@@ -873,6 +894,8 @@
 			cards: StudioCard[];
 			requestedCount: number;
 			rejectedCount: number;
+			skippedDuplicates?: number;
+			rejectedReasons?: string[];
 			waves: number;
 			categories?: CategoryInfo[];
 		}) => {
@@ -882,8 +905,12 @@
 			activeRunId = payload.run.id;
 			statusFilter = 'draft';
 			generatorOpen = false;
+			const dupNote =
+				payload.skippedDuplicates && payload.skippedDuplicates > 0
+					? ` · ${payload.skippedDuplicates} near-duplicate${payload.skippedDuplicates === 1 ? '' : 's'} skipped`
+					: '';
 			showToast(
-				`Generated ${payload.cards.length} / ${payload.requestedCount} draft(s) in batch #${payload.run.id}${payload.waves > 1 ? ` (${payload.waves} waves)` : ''}.`
+				`Generated ${payload.cards.length} / ${payload.requestedCount} draft(s) in batch #${payload.run.id}${payload.waves > 1 ? ` (${payload.waves} waves)` : ''}${dupNote}.`
 			);
 			void loadCards();
 		}}
@@ -929,8 +956,7 @@
 						class="rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-sm text-paper placeholder:text-paper/35 focus:border-lime focus:outline-none"
 						placeholder="What this pack covers..."
 						bind:value={deckDescInput}
-						maxlength="240"
-					></textarea>
+						maxlength="240"></textarea>
 				</label>
 			</div>
 
@@ -1066,8 +1092,7 @@
 				class="mt-3 w-full rounded-2xl border border-white/15 bg-white/5 p-3 font-mono text-xs text-paper placeholder:text-paper/35 focus:border-lime focus:outline-none"
 				placeholder={`[{"mode":"eclair","category":"plans","difficulty":1,"englishPrompt":"...","frenchTarget":"...","choices":[...]}]`}
 				bind:value={importJson}
-				required
-			></textarea>
+				required></textarea>
 			<div class="mt-4 flex flex-wrap items-center justify-between gap-3">
 				<div class="flex flex-wrap gap-2">
 					<select

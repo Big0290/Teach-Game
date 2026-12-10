@@ -1,4 +1,67 @@
 export const WAGER_PENALTY = 500;
+export const SPICY_BONUS_MULTIPLIER = 1.25;
+export const COMEBACK_BONUS = 150;
+
+export type FrenchNightRank = {
+	tier: number;
+	title: string;
+	subtitle: string;
+	minScore: number;
+	nextAt: number | null;
+};
+
+const NIGHT_RANKS: readonly FrenchNightRank[] = [
+	{ tier: 1, title: 'Touriste', subtitle: 'Just landed at YUL', minScore: 0, nextAt: 1000 },
+	{ tier: 2, title: 'Client du Dép', subtitle: 'Dépanneur regular', minScore: 1000, nextAt: 3000 },
+	{
+		tier: 3,
+		title: 'Vrai Montréalais',
+		subtitle: 'Fluent street French',
+		minScore: 3000,
+		nextAt: 6000
+	},
+	{
+		tier: 4,
+		title: 'Maître du Plateau',
+		subtitle: 'Unstoppable party menace',
+		minScore: 6000,
+		nextAt: 10000
+	},
+	{
+		tier: 5,
+		title: 'Légende du Québec',
+		subtitle: 'Certified French icon',
+		minScore: 10000,
+		nextAt: null
+	}
+];
+
+export function frenchRankFor(roomScore: number): FrenchNightRank {
+	const score = Math.max(0, roomScore);
+	for (let i = NIGHT_RANKS.length - 1; i >= 0; i -= 1) {
+		if (score >= NIGHT_RANKS[i].minScore) return NIGHT_RANKS[i];
+	}
+	return NIGHT_RANKS[0];
+}
+
+export function superlativeFor(stats: TitleStats, level: 'chill' | 'spicy'): string | null {
+	if (stats.timeCount > 0) {
+		const avgSec = (stats.timeSum / stats.timeCount / 1000).toFixed(1);
+		if (stats.correct >= 2 && Number(avgSec) <= 4.5) {
+			return `Avg ${avgSec}s · ${stats.correct} nailed`;
+		}
+	}
+	if (stats.fooled >= 2) return `Fooled ${stats.fooled} players`;
+	if (stats.wagerWins >= 1)
+		return `${stats.wagerWins}x All-In hit${stats.wagerWins > 1 ? 's' : ''}`;
+	if (stats.tabooWon >= 2) return `${stats.tabooWon} Interdit words`;
+	const attempts = stats.correct + stats.wrong + stats.timeouts;
+	if (attempts > 0 && stats.correct > 0) {
+		const pct = Math.round((stats.correct / attempts) * 100);
+		return `${pct}% accuracy · ${level === 'spicy' ? 'Spicy' : 'Chill'}`;
+	}
+	return null;
+}
 
 export function speedPoints(
 	base: number,

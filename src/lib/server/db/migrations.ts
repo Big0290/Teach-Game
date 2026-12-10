@@ -167,6 +167,44 @@ const migrations: Migration[] = [
 				END IF;
 			END $$;
 		`
+	},
+	{
+		version: 5,
+		name: 'expanded_game_modes',
+		sql: `
+			DO $$
+			DECLARE
+				r record;
+			BEGIN
+				FOR r IN
+					SELECT conname, conrelid::regclass AS tbl
+					FROM pg_constraint
+					WHERE contype = 'c'
+						AND conrelid IN ('cards'::regclass, 'generation_runs'::regclass)
+						AND pg_get_constraintdef(oid) ILIKE '%mode%'
+				LOOP
+					EXECUTE format('ALTER TABLE %s DROP CONSTRAINT IF EXISTS %I', r.tbl, r.conname);
+				END LOOP;
+			END $$;
+
+			DO $$
+			BEGIN
+				IF NOT EXISTS (
+					SELECT 1 FROM pg_constraint WHERE conname = 'cards_mode_check'
+				) THEN
+					ALTER TABLE cards
+						ADD CONSTRAINT cards_mode_check
+						CHECK (mode IN ('eclair', 'phrase', 'bluff', 'taboo', 'imposter', 'scattergories'));
+				END IF;
+				IF NOT EXISTS (
+					SELECT 1 FROM pg_constraint WHERE conname = 'generation_runs_mode_check'
+				) THEN
+					ALTER TABLE generation_runs
+						ADD CONSTRAINT generation_runs_mode_check
+						CHECK (mode IN ('eclair', 'phrase', 'bluff', 'taboo', 'imposter', 'scattergories'));
+				END IF;
+			END $$;
+		`
 	}
 ];
 

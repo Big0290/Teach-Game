@@ -7,7 +7,14 @@ import { MAX_TTS_TEXT_LENGTH } from '../server/tts';
 
 describe('mode-aware rules briefings', () => {
 	it('produces 3 steps and tailored scripts for all modes and taboo variants', () => {
-		for (const mode of ['eclair', 'phrase', 'bluff', 'taboo'] as const) {
+		for (const mode of [
+			'eclair',
+			'phrase',
+			'bluff',
+			'taboo',
+			'imposter',
+			'scattergories'
+		] as const) {
 			const briefing = rulesFor(defaultSettings(mode));
 			expect(briefing.mode).toBe(mode);
 			expect(briefing.steps).toHaveLength(3);
@@ -27,7 +34,9 @@ describe('mode-aware rules briefings', () => {
 		});
 		expect(couchFr.spokenScript).toContain('French only');
 		expect(foreheadFrang.spokenScript).toContain('forehead');
-		expect(STATIC_RULES_SCRIPTS.every((item) => item.text.length <= MAX_TTS_TEXT_LENGTH)).toBe(true);
+		expect(STATIC_RULES_SCRIPTS.every((item) => item.text.length <= MAX_TTS_TEXT_LENGTH)).toBe(
+			true
+		);
 	});
 });
 
@@ -45,6 +54,17 @@ describe('HostDirector commentary variety', () => {
 
 		expect(director.solo({ allWrong: false, streak: 4, streakName: 'Alex' })).toContain('Alex');
 		expect(director.bluff({ liar: 'Sam', fooled: 2 })).toContain('Sam');
+		expect(director.imposter({ imposterName: 'Lina', caught: true, caughtCount: 2 })).toContain(
+			'Lina'
+		);
+		expect(
+			director.scattergories({
+				topName: 'Alex',
+				topPoints: 900,
+				duplicateCount: 0,
+				anyScored: true
+			})
+		).toContain('Alex');
 		expect(director.results({ winnerName: 'Jo', closeFinish: true })).toContain('Jo');
 		expect(director.results({ tied: true })).toBeTruthy();
 		expect(STATIC_HOST_LINES.length).toBeGreaterThanOrEqual(35);

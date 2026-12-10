@@ -122,13 +122,17 @@
 		if (mode === 'eclair') return 'Éclair';
 		if (mode === 'phrase') return 'La Phrase';
 		if (mode === 'bluff') return 'Le Bluff';
+		if (mode === 'imposter') return 'L’Imposteur';
+		if (mode === 'scattergories') return 'Le Petit Bac';
 		return 'Interdit';
 	}
 </script>
 
 <div class="grid gap-4">
 	{#if activeRun}
-		<div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-lime/40 bg-lime/10 px-4 py-3">
+		<div
+			class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-lime/40 bg-lime/10 px-4 py-3"
+		>
 			<div>
 				<p class="text-xs font-bold tracking-wider text-lime uppercase">
 					Reviewing AI Batch #{activeRun.id} · {modeLabel(activeRun.mode)}
@@ -235,7 +239,9 @@
 	</div>
 
 	{#if selectedIds.length > 0}
-		<div class="sticky top-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-lime/50 bg-ink/95 px-4 py-3 shadow-xl backdrop-blur">
+		<div
+			class="sticky top-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-lime/50 bg-ink/95 px-4 py-3 shadow-xl backdrop-blur"
+		>
 			<div class="flex items-center gap-3">
 				<span class="rounded-full bg-lime px-3 py-1 text-xs font-extrabold text-ink">
 					{selectedIds.length} selected
@@ -326,7 +332,9 @@
 	{/if}
 
 	{#if loading}
-		<div class="rounded-2xl border border-white/10 bg-ink/50 p-10 text-center text-sm text-paper/65">
+		<div
+			class="rounded-2xl border border-white/10 bg-ink/50 p-10 text-center text-sm text-paper/65"
+		>
 			Loading cards...
 		</div>
 	{:else if cards.length === 0}
@@ -370,35 +378,51 @@
 						<div class="min-w-0 flex-1">
 							<div class="flex flex-wrap items-center gap-1.5">
 								<span
-									class="rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase {statusBadgeClass(card.status)}"
+									class="rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase {statusBadgeClass(
+										card.status
+									)}"
 								>
 									{card.status}
 								</span>
-								<span class="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-paper/80 uppercase">
+								<span
+									class="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-paper/80 uppercase"
+								>
 									{categoryLabel(card.category, categories)}
 								</span>
-								<span class="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-paper/75">
+								<span
+									class="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-paper/75"
+								>
 									L{card.difficulty}
 								</span>
-								<span class="rounded-full bg-white/5 px-2.5 py-0.5 text-[11px] font-medium text-paper/65">
+								<span
+									class="rounded-full bg-white/5 px-2.5 py-0.5 text-[11px] font-medium text-paper/65"
+								>
 									{sourceLabel(card.source)}
 								</span>
 								{#if card.deckName}
-									<span class="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-paper/90">
+									<span
+										class="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-paper/90"
+									>
 										Set: {card.deckName}
 									</span>
 								{/if}
 								{#if card.aiVerified}
-									<span class="rounded-full bg-lime/15 px-2 py-0.5 text-[11px] font-semibold text-lime">
+									<span
+										class="rounded-full bg-lime/15 px-2 py-0.5 text-[11px] font-semibold text-lime"
+									>
 										AI Verified
 									</span>
 								{:else if card.mode === 'bluff' && card.source !== 'house'}
-									<span class="rounded-full bg-gold/20 px-2 py-0.5 text-[11px] font-semibold text-gold">
+									<span
+										class="rounded-full bg-gold/20 px-2 py-0.5 text-[11px] font-semibold text-gold"
+									>
 										Verify Idiom
 									</span>
 								{/if}
 								{#if ttsConfigured && (card.audioCached?.frCA || card.audioCached?.frFR)}
-									<span class="rounded-full bg-lime/15 px-2 py-0.5 text-[11px] font-semibold text-lime">
+									<span
+										class="rounded-full bg-lime/15 px-2 py-0.5 text-[11px] font-semibold text-lime"
+									>
 										Audio Cached
 									</span>
 								{/if}
@@ -451,14 +475,32 @@
 								</div>
 							{:else if card.mode === 'bluff' && card.realMeaning}
 								<p class="mt-2 rounded-xl bg-white/5 px-3 py-2 text-xs text-paper/90">
-									<span class="font-bold text-lime">Real meaning:</span> {card.realMeaning}
+									<span class="font-bold text-lime">Real meaning:</span>
+									{card.realMeaning}
 								</p>
 							{:else if card.mode === 'taboo' && card.forbidden}
 								<div class="mt-2.5 flex flex-wrap items-center gap-1.5">
 									<span class="text-[11px] font-bold text-hot uppercase">Forbidden:</span>
 									{#each card.forbidden as word, idx (`${card.dbId}-f-${idx}`)}
-										<span class="rounded-lg border border-hot/30 bg-hot/15 px-2.5 py-0.5 text-xs font-semibold text-hot">
+										<span
+											class="rounded-lg border border-hot/30 bg-hot/15 px-2.5 py-0.5 text-xs font-semibold text-hot"
+										>
 											{word}
+										</span>
+									{/each}
+								</div>
+							{:else if card.mode === 'imposter' && card.imposterHint}
+								<p class="mt-2 rounded-xl bg-gold/10 px-3 py-2 text-xs text-paper/90">
+									<span class="font-bold text-gold">Imposter hint:</span>
+									{card.imposterHint}
+								</p>
+							{:else if card.mode === 'scattergories' && card.prompts}
+								<div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+									{#each card.prompts as prompt, idx (`${card.dbId}-sc-${idx}`)}
+										<span
+											class="rounded-lg border border-lime/30 bg-lime/10 px-2.5 py-0.5 text-xs font-semibold text-lime"
+										>
+											{idx + 1}. {prompt}
 										</span>
 									{/each}
 								</div>

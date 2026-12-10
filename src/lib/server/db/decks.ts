@@ -20,7 +20,7 @@ type DeckCountRow = {
 };
 
 function blankByMode(): Record<Mode, number> {
-	return { eclair: 0, phrase: 0, bluff: 0, taboo: 0 };
+	return { eclair: 0, phrase: 0, bluff: 0, taboo: 0, imposter: 0, scattergories: 0 };
 }
 
 export async function listDecks(): Promise<DeckSummary[]> {
@@ -147,16 +147,15 @@ export async function updateDeck(
 	const existing = await getDeck(id);
 	if (!existing) return null;
 	const name = (patch.name !== undefined ? patch.name : existing.name).trim().slice(0, 80);
-	const description = (
-		patch.description !== undefined ? patch.description : existing.description
-	)
+	const description = (patch.description !== undefined ? patch.description : existing.description)
 		.trim()
 		.slice(0, 240);
 	if (!name) throw new Error('Deck name cannot be empty.');
-	await query(
-		`UPDATE decks SET name = $2, description = $3, updated_at = now() WHERE id = $1`,
-		[id, name, description]
-	);
+	await query(`UPDATE decks SET name = $2, description = $3, updated_at = now() WHERE id = $1`, [
+		id,
+		name,
+		description
+	]);
 	return getDeck(id);
 }
 
@@ -166,10 +165,7 @@ export async function deleteDeck(id: number): Promise<boolean> {
 	return (res.rowCount ?? 0) > 0;
 }
 
-export async function assignCardsToDeck(
-	cardIds: number[],
-	deckId: number | null
-): Promise<number> {
+export async function assignCardsToDeck(cardIds: number[], deckId: number | null): Promise<number> {
 	if (cardIds.length === 0) return 0;
 	await ensureDbReady();
 	const res = await query(

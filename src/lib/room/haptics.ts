@@ -93,8 +93,9 @@ export function countdownHapticPattern(secondsLeft: number): number | number[] |
 export function playerNeedsAction(state: PlayerActionState): boolean {
 	if (state.paused || state.serverLockedIn) return false;
 	if (state.phase === 'question') return !state.lockedChoice && !state.tilesLocked;
-	if (state.phase === 'bluff-write') return !state.lieSent;
-	if (state.phase === 'bluff-vote') return !state.lockedVote;
+	if (state.phase === 'bluff-write' || state.phase === 'imposter-clue') return !state.lieSent;
+	if (state.phase === 'bluff-vote' || state.phase === 'imposter-vote') return !state.lockedVote;
+	if (state.phase === 'scatter-write') return !state.tilesLocked;
 	if (state.phase === 'taboo') return !state.tabooLookAway;
 	return false;
 }

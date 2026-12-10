@@ -4,7 +4,10 @@ import {
 	aiImageModel,
 	generateAiAvatar,
 	isAiAvatarConfigured,
+	isStylizeStyle,
+	pickRandomStyle,
 	stylizeAiAvatar,
+	type RequestedStyle,
 	type StylizeStyle
 } from '#lib/server/avatar.ts';
 import { getRoom } from '#lib/server/rooms.ts';
@@ -31,6 +34,7 @@ export const POST: RequestHandler = async ({ params, request, getClientAddress }
 		prompt?: string;
 		imageDataUrl?: string;
 		style?: string;
+		avoidStyle?: string;
 		playerToken?: string;
 		clientKey?: string;
 	} | null;
@@ -47,30 +51,43 @@ export const POST: RequestHandler = async ({ params, request, getClientAddress }
 
 	const quota = room.consumeAiAvatarQuota(quotaKey);
 	if (!quota.ok) {
-		return json({ error: quota.error ?? 'AI avatar limit reached for this room.', remaining: 0 }, { status: 429 });
+		return json(
+			{ error: quota.error ?? 'AI avatar limit reached for this room.', remaining: 0 },
+			{ status: 429 }
+		);
 	}
 
-	const style: StylizeStyle =
-		body.style === 'mascot' || body.style === 'retro' ? body.style : 'comic';
+	const avoidStyle: StylizeStyle | null = isStylizeStyle(body.avoidStyle) ? body.avoidStyle : null;
+	const requestedStyle: RequestedStyle =
+		body.style === 'auto' ? 'auto' : isStylizeStyle(body.style) ? body.style : 'auto';
+	const resolvedEditStyle: StylizeStyle =
+		requestedStyle === 'auto' ? pickRandomStyle(avoidStyle) : requestedStyle;
 
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 45_000);
 	try {
 		let dataUrl: string;
+		let appliedStyle: StylizeStyle = resolvedEditStyle;
 		if (body.mode === 'generate') {
-			dataUrl = await generateAiAvatar(body.prompt ?? '', { signal: controller.signal });
+			const gen = await generateAiAvatar(body.prompt ?? '', {
+				style: requestedStyle,
+				avoidStyle,
+				signal: controller.signal
+			});
+			dataUrl = gen.dataUrl;
+			appliedStyle = gen.style;
 		} else if (body.mode === 'cartoonize') {
-			dataUrl = await stylizeAiAvatar(body.imageDataUrl ?? '', 'selfie', style, {
+			dataUrl = await stylizeAiAvatar(body.imageDataUrl ?? '', 'selfie', resolvedEditStyle, {
 				signal: controller.signal
 			});
 		} else if (body.mode === 'glowup') {
-			dataUrl = await stylizeAiAvatar(body.imageDataUrl ?? '', 'doodle', style, {
+			dataUrl = await stylizeAiAvatar(body.imageDataUrl ?? '', 'doodle', resolvedEditStyle, {
 				signal: controller.signal
 			});
 		} else {
 			return json({ error: 'Unknown AI avatar mode.' }, { status: 400 });
 		}
-		return json({ ok: true, dataUrl, remaining: quota.remaining });
+		return json({ ok: true, dataUrl, style: appliedStyle, remaining: quota.remaining });
 	} catch (err) {
 		room.refundAiAvatarQuota(quotaKey);
 		const message = err instanceof Error ? err.message : 'Could not generate AI avatar.';

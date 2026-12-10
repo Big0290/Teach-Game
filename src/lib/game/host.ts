@@ -23,6 +23,19 @@ export type ResultsHostInput = {
 	solo?: boolean;
 };
 
+export type ImposterHostInput = {
+	imposterName: string;
+	caught: boolean;
+	caughtCount: number;
+};
+
+export type ScatterHostInput = {
+	topName?: string;
+	topPoints: number;
+	duplicateCount: number;
+	anyScored: boolean;
+};
+
 const POOLS = {
 	soloAllWrong: [
 		'Tough one. Nobody took the points on that.',
@@ -168,6 +181,30 @@ const POOLS = {
 		'{name} went all in and walked right into a wall.',
 		'Rough all-in bust for {name}. Minus five hundred.',
 		'Bold gamble from {name}. Did not land.'
+	],
+	imposterCaughtNamed: [
+		'Busted! {name} was the Imposter all along.',
+		'Nice detective work. {name} could not bluff past that room.',
+		'Caught red-handed! {name} is unmasked.'
+	],
+	imposterEscapedNamed: [
+		'Unbelievable! {name} bluffed right past everyone and escaped!',
+		'{name} fooled the whole room as the Imposter.',
+		'Clean getaway for {name}. Not enough votes on the real fake.'
+	],
+	scatterTopNamed: [
+		'{name} dominated Le Petit Bac with {points} points.',
+		'Sharp French vocabulary from {name} — {points} points on that sheet.',
+		'{name} ran away with that letter for {points} points.'
+	],
+	scatterDuplicates: [
+		'Great minds think alike, and duplicates wipe out the points.',
+		'Collision on the board! Same French words cancel each other out.',
+		'Too many twins on that letter — originality pays next round.'
+	],
+	scatterAllZero: [
+		'Tough letter! Nobody put points on the board that round.',
+		'Brutal round on Le Petit Bac. Shake it off for the next letter.'
 	]
 } as const;
 
@@ -186,7 +223,9 @@ export const STATIC_HOST_LINES: readonly string[] = [
 	...POOLS.timeUp,
 	...POOLS.resultsTie,
 	...POOLS.resultsDefault,
-	...POOLS.finaleIntro
+	...POOLS.finaleIntro,
+	...POOLS.scatterDuplicates,
+	...POOLS.scatterAllZero
 ];
 
 function shuffle<T>(items: readonly T[], rng: () => number): T[] {
@@ -306,6 +345,24 @@ export class HostDirector {
 
 	wagerBust(name: string): string {
 		return fill(this.draw('wagerBustNamed'), { name });
+	}
+
+	imposter(input: ImposterHostInput): string {
+		return fill(this.draw(input.caught ? 'imposterCaughtNamed' : 'imposterEscapedNamed'), {
+			name: input.imposterName
+		});
+	}
+
+	scattergories(input: ScatterHostInput): string {
+		if (!input.anyScored) return this.draw('scatterAllZero');
+		if (input.topName && input.topPoints > 0) {
+			return fill(this.draw('scatterTopNamed'), {
+				name: input.topName,
+				points: input.topPoints
+			});
+		}
+		if (input.duplicateCount > 0) return this.draw('scatterDuplicates');
+		return this.draw('soloMixed');
 	}
 }
 

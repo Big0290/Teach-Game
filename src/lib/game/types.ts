@@ -1,4 +1,4 @@
-export type Mode = 'eclair' | 'phrase' | 'bluff' | 'taboo';
+export type Mode = 'eclair' | 'phrase' | 'bluff' | 'taboo' | 'imposter' | 'scattergories';
 
 export type GameMode = Mode | 'mix';
 
@@ -25,6 +25,12 @@ export type Phase =
 	| 'bluff-vote'
 	| 'bluff-reveal'
 	| 'taboo'
+	| 'imposter-clue'
+	| 'imposter-vote'
+	| 'imposter-reveal'
+	| 'scatter-write'
+	| 'scatter-judging'
+	| 'scatter-reveal'
 	| 'results';
 
 export type RulesBriefing = {
@@ -74,6 +80,9 @@ export type Card = {
 	distractors?: string[];
 	realMeaning?: string;
 	forbidden?: string[];
+	imposterHint?: string;
+	prompts?: string[];
+	letters?: string[];
 };
 
 export type PublicDeck = {
@@ -93,14 +102,19 @@ export type GameSettings = {
 	clueLanguage: 'franglais' | 'french';
 	basePoints: number;
 	speedBonus: boolean;
+	spicyBonus: boolean;
 	speedFloor: number;
 	streaks: boolean;
 	bluffTruth: number;
 	bluffFool: number;
 	tabooWord: number;
 	tabooPenalty: number;
+	imposterCatch: number;
+	imposterEscape: number;
+	scatterUnique: number;
 	finalDouble: boolean;
 	allowWager: boolean;
+	bluffAssist: boolean;
 	autoAdvance: boolean;
 	handicap: 'player' | Level;
 	categories: Category[];
@@ -125,11 +139,15 @@ export type PublicPlayer = {
 	level: Level;
 	team: Team | null;
 	score: number;
+	gameScore: number;
 	lastDelta: number;
 	lastWagered: boolean;
 	rankDelta: number;
 	connected: boolean;
 	title: string | null;
+	rankTitle?: string;
+	statLine?: string | null;
+	lastBonusTag?: string | null;
 	streak: number;
 	lockedIn: boolean;
 };
@@ -171,6 +189,19 @@ export type CelebrationEvent = {
 	subline?: string;
 };
 
+export type CutsceneKind = 'showtime' | 'round-intro' | CelebrationKind;
+
+export type CutscenePayload = {
+	nonce: number;
+	kind: CutsceneKind;
+	headline: string;
+	subline?: string;
+	kicker?: string;
+	durationMs?: number;
+	featuredPlayer?: PublicPlayer | null;
+	castPlayers?: PublicPlayer[];
+};
+
 export type RecapItem = {
 	id: string;
 	mode: Mode;
@@ -210,13 +241,80 @@ export type TabooView = {
 	seatLabel: string;
 };
 
+export type ImposterClueItem = {
+	playerId: string;
+	name: string;
+	avatar: string;
+	avatarColor: string;
+	avatarUrl: string | null;
+	clue: string;
+};
+
+export type ImposterSuspectBreakdown = {
+	player: RevealPlayerBadge;
+	clue: string;
+	isImposter: boolean;
+	voters: RevealPlayerBadge[];
+};
+
+export type ImposterView = {
+	isImposter: boolean;
+	secretWord?: string;
+	secretEnglish?: string;
+	hint?: string;
+	clues: ImposterClueItem[];
+	reveal?: {
+		imposter: RevealPlayerBadge;
+		caught: boolean;
+		secretWord: string;
+		secretEnglish: string;
+		suspects: ImposterSuspectBreakdown[];
+	} | null;
+};
+
+export type ScatterAnswerStatus = 'unique' | 'duplicate' | 'invalid' | 'empty';
+
+export type ScatterAnswerItem = {
+	playerId: string;
+	playerName: string;
+	avatar: string;
+	avatarColor: string;
+	avatarUrl: string | null;
+	raw: string;
+	status: ScatterAnswerStatus;
+	reason?: string;
+	correction?: string;
+	points: number;
+	valid: boolean;
+};
+
+export type ScatterCategoryResult = {
+	index: number;
+	prompt: string;
+	answers: ScatterAnswerItem[];
+};
+
+export type ScatterView = {
+	letter: string;
+	themeFrench: string;
+	themeEnglish: string;
+	prompts: string[];
+	yourPromptCount: number;
+	judging: boolean;
+	judgedBy?: 'ai' | 'fallback' | 'host';
+	categories?: ScatterCategoryResult[];
+};
+
 export type Snapshot = {
 	code: string;
 	revision?: number;
 	serverNow?: number;
 	phase: Phase;
 	viewer: 'tv' | 'player' | 'host';
-	you: { id: string; role: 'guesser' | 'clue' | 'referee' | 'bench' | 'player' } | null;
+	you: {
+		id: string;
+		role: 'guesser' | 'clue' | 'referee' | 'bench' | 'imposter' | 'crew' | 'player';
+	} | null;
 	players: PublicPlayer[];
 	leaderId: string | null;
 	poster: GameMode | null;
@@ -255,7 +353,15 @@ export type Snapshot = {
 	tiles: PublicChoice[] | null;
 	votes: PublicChoice[] | null;
 	taboo: TabooView | null;
-	reactions: { id: string; playerId: string; emoji: string }[];
+	imposter: ImposterView | null;
+	scatter: ScatterView | null;
+	reactions: {
+		id: string;
+		playerId: string;
+		emoji: string;
+		label?: string;
+		english?: string;
+	}[];
 	titles: { playerId: string; title: string }[] | null;
 	recap: RecapItem[] | null;
 	reveal: {
@@ -316,3 +422,19 @@ export const AVATAR_COLORS = [
 ] as const;
 
 export const REACTIONS = ['🔥', '💀', '👏', '🙄'] as const;
+
+export type FrenchReactionSticker = {
+	id: string;
+	emoji: string;
+	french: string;
+	english: string;
+};
+
+export const FRENCH_REACTIONS: readonly FrenchReactionSticker[] = [
+	{ id: 'malade', emoji: '🔥', french: 'MALADE!', english: 'Awesome' },
+	{ id: 'mort', emoji: '💀', french: 'J’SUIS MORT', english: 'I’m dead' },
+	{ id: 'quoi', emoji: '🤯', french: 'QUOI?!', english: 'What?!' },
+	{ id: 'propre', emoji: '👏', french: 'PROPRE!', english: 'So clean' },
+	{ id: 'arnaque', emoji: '😤', french: 'ARNAQUE!', english: 'Rigged!' },
+	{ id: 'tropbon', emoji: '🫶', french: 'TROP BON', english: 'Too good' }
+] as const;

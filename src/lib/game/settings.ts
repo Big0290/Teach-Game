@@ -17,8 +17,16 @@ export const CATEGORY_CATALOG: readonly CategoryInfo[] = [
 
 export const CATEGORIES: Category[] = CATEGORY_CATALOG.map((item) => item.slug);
 
-const MODES: Mode[] = ['eclair', 'phrase', 'bluff', 'taboo'];
-const GAME_MODES: GameMode[] = ['eclair', 'phrase', 'bluff', 'taboo', 'mix'];
+const MODES: Mode[] = ['eclair', 'phrase', 'bluff', 'taboo', 'imposter', 'scattergories'];
+const GAME_MODES: GameMode[] = [
+	'eclair',
+	'phrase',
+	'bluff',
+	'taboo',
+	'imposter',
+	'scattergories',
+	'mix'
+];
 const CATEGORY_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 export function isMode(value: unknown): value is Mode {
@@ -70,6 +78,8 @@ export function defaultRounds(mode: GameMode): number {
 	if (mode === 'phrase') return 3;
 	if (mode === 'bluff') return 2;
 	if (mode === 'taboo') return 4;
+	if (mode === 'imposter') return 3;
+	if (mode === 'scattergories') return 3;
 	return 5;
 }
 
@@ -78,6 +88,8 @@ export function defaultSeconds(mode: GameMode): number {
 	if (mode === 'phrase') return 30;
 	if (mode === 'bluff') return 45;
 	if (mode === 'taboo') return 60;
+	if (mode === 'imposter') return 35;
+	if (mode === 'scattergories') return 60;
 	return 15;
 }
 
@@ -86,6 +98,8 @@ export function roundSecondsFor(cardMode: Mode, settings: GameSettings): number 
 	if (cardMode === 'phrase') return Math.max(settings.seconds, 30);
 	if (cardMode === 'bluff') return Math.max(settings.seconds, 45);
 	if (cardMode === 'taboo') return Math.max(settings.seconds, 60);
+	if (cardMode === 'imposter') return Math.max(settings.seconds, 35);
+	if (cardMode === 'scattergories') return Math.max(settings.seconds, 60);
 	return Math.max(10, Math.min(settings.seconds, 25));
 }
 
@@ -100,14 +114,19 @@ export function defaultSettings(mode: GameMode = 'eclair'): GameSettings {
 		clueLanguage: 'franglais',
 		basePoints: 1000,
 		speedBonus: true,
+		spicyBonus: true,
 		speedFloor: 100,
 		streaks: true,
 		bluffTruth: 1000,
 		bluffFool: 500,
 		tabooWord: 500,
 		tabooPenalty: 500,
+		imposterCatch: 1000,
+		imposterEscape: 1500,
+		scatterUnique: 300,
 		finalDouble: true,
 		allowWager: true,
+		bluffAssist: true,
 		autoAdvance: true,
 		handicap: 'player',
 		categories: [],
@@ -143,14 +162,19 @@ export function clampSettings(input: Partial<GameSettings> | undefined): GameSet
 		clueLanguage: input?.clueLanguage === 'french' ? 'french' : 'franglais',
 		basePoints: clamp(input?.basePoints ?? base.basePoints, 0, 10000),
 		speedBonus: input?.speedBonus ?? base.speedBonus,
+		spicyBonus: input?.spicyBonus ?? base.spicyBonus,
 		speedFloor: clamp(input?.speedFloor ?? base.speedFloor, 0, 10000),
 		streaks: input?.streaks ?? base.streaks,
 		bluffTruth: clamp(input?.bluffTruth ?? base.bluffTruth, 0, 10000),
 		bluffFool: clamp(input?.bluffFool ?? base.bluffFool, 0, 10000),
 		tabooWord: clamp(input?.tabooWord ?? base.tabooWord, 0, 10000),
 		tabooPenalty: clamp(input?.tabooPenalty ?? base.tabooPenalty, 0, 10000),
+		imposterCatch: clamp(input?.imposterCatch ?? base.imposterCatch, 0, 10000),
+		imposterEscape: clamp(input?.imposterEscape ?? base.imposterEscape, 0, 10000),
+		scatterUnique: clamp(input?.scatterUnique ?? base.scatterUnique, 0, 10000),
 		finalDouble: input?.finalDouble ?? base.finalDouble,
 		allowWager: input?.allowWager ?? base.allowWager,
+		bluffAssist: input?.bluffAssist ?? base.bluffAssist,
 		autoAdvance: input?.autoAdvance ?? base.autoAdvance,
 		handicap:
 			input?.handicap === 'chill' || input?.handicap === 'spicy' ? input.handicap : 'player',

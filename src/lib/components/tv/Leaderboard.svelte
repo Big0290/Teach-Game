@@ -9,6 +9,7 @@
 		roundMode,
 		phase,
 		leaderId = null,
+		revealSlamNonce = 0,
 		playerQr = '',
 		roomCode = ''
 	}: {
@@ -17,13 +18,25 @@
 		roundMode?: Mode;
 		phase: Phase;
 		leaderId?: string | null;
+		revealSlamNonce?: number;
 		playerQr?: string;
 		roomCode?: string;
 	} = $props();
 
 	const activeMode = $derived<Mode>(roundMode ?? (mode === 'mix' ? 'eclair' : mode));
-	const ranked = $derived([...players].sort((a, b) => b.score - a.score));
-	const revealing = $derived(phase === 'reveal' || phase === 'bluff-reveal' || phase === 'taboo');
+	const inMatch = $derived(phase !== 'lobby');
+	const ranked = $derived(
+		[...players].sort((a, b) =>
+			inMatch ? b.gameScore - a.gameScore || b.score - a.score : b.score - a.score
+		)
+	);
+	const revealing = $derived(
+		phase === 'reveal' ||
+			phase === 'bluff-reveal' ||
+			phase === 'imposter-reveal' ||
+			phase === 'scatter-reveal' ||
+			phase === 'taboo'
+	);
 
 	const teamTotals = $derived.by(() => {
 		if (activeMode !== 'taboo') return null;
@@ -31,8 +44,8 @@
 		const bPlayers = players.filter((p) => p.team === 'b');
 		if (aPlayers.length === 0 || bPlayers.length === 0) return null;
 		return {
-			a: aPlayers.reduce((sum, p) => sum + p.score, 0),
-			b: bPlayers.reduce((sum, p) => sum + p.score, 0)
+			a: aPlayers.reduce((sum, p) => sum + (inMatch ? p.gameScore : p.score), 0),
+			b: bPlayers.reduce((sum, p) => sum + (inMatch ? p.gameScore : p.score), 0)
 		};
 	});
 
@@ -76,27 +89,41 @@
 				<li
 					animate:flip={{ duration: 350 }}
 					class="flex shrink-0 items-center gap-2.5 rounded-2xl border px-3 py-2 transition-colors xl:gap-3 xl:px-3.5 xl:py-2.5 {player.lockedIn
-						? 'border-lime bg-lime text-ink'
-						: player.id === leaderId
-							? 'border-lime/55 bg-white/15 text-paper'
-							: 'border-white/10 bg-white/8 text-paper'}"
+						? 'lock-pop border-lime bg-lime text-ink'
+						: revealing && player.lastDelta > 0
+							? 'score-pop border-lime/60 bg-lime/15 text-paper'
+							: revealing && player.lastDelta < 0
+								? 'score-shake border-hot/55 bg-hot/15 text-paper'
+								: player.id === leaderId
+									? 'border-lime/55 bg-white/15 text-paper'
+									: 'border-white/10 bg-white/8 text-paper'}"
 				>
 					<span
 						class="grid h-8 w-8 shrink-0 place-items-center rounded-xl text-base font-black tabular-nums xl:h-9 xl:w-9 xl:text-lg {player.lockedIn
 							? 'bg-ink text-lime'
-							: rankBadgeClass(index, player.score)}"
+							: rankBadgeClass(index, inMatch ? player.gameScore : player.score)}"
 					>
 						{index + 1}
 					</span>
 
-					<PlayerAvatar
-						avatar={player.avatar}
-						avatarColor={player.avatarColor}
-						avatarUrl={player.avatarUrl}
-						name={player.name}
-						size="sm"
-						ring={player.id === leaderId && !player.lockedIn}
-					/>
+					{#key `${player.lockedIn}-${revealing ? revealSlamNonce : 0}`}
+						<div
+							class={player.lockedIn
+								? 'lb-avatar-hop'
+								: revealing && player.lastDelta > 0
+									? 'lb-avatar-cheer'
+									: ''}
+						>
+							<PlayerAvatar
+								avatar={player.avatar}
+								avatarColor={player.avatarColor}
+								avatarUrl={player.avatarUrl}
+								name={player.name}
+								size="sm"
+								ring={player.id === leaderId && !player.lockedIn}
+							/>
+						</div>
+					{/key}
 
 					<div class="min-w-0 flex-1">
 						<div class="flex items-center gap-1.5">
@@ -137,23 +164,32 @@
 
 					<div class="shrink-0 text-right">
 						<p class="text-xl leading-none font-black tabular-nums xl:text-2xl">
-							{player.lockedIn ? 'IN' : player.score}
+							{player.lockedIn ? 'IN' : inMatch ? player.gameScore : player.score}
 						</p>
-						{#if revealing && (player.lastDelta !== 0 || player.lastWagered)}
+						{#if !player.lockedIn && inMatch && player.score !== player.gameScore}
 							<p
-								class="mt-0.5 font-sans text-xs leading-none font-extrabold tabular-nums xl:text-sm {player.lastDelta >
-								0
-									? 'text-lime'
-									: 'text-hot'}"
+								class="mt-0.5 font-sans text-[11px] leading-none font-bold tabular-nums opacity-65"
 							>
-								{#if player.lastDelta > 0}
-									+{player.lastDelta}{player.lastWagered ? ' · 2X' : ''}
-								{:else if player.lastDelta < 0}
-									{player.lastDelta}{player.lastWagered ? ' · BUST' : ''}
-								{:else if player.lastWagered}
-									BUST
-								{/if}
+								Room {player.score}
 							</p>
+						{/if}
+						{#if revealing && (player.lastDelta !== 0 || player.lastWagered)}
+							{#key `delta-${revealSlamNonce}-${player.lastDelta}`}
+								<p
+									class="delta-slam mt-0.5 font-sans text-xs leading-none font-extrabold tabular-nums xl:text-sm {player.lastDelta >
+									0
+										? 'text-lime'
+										: 'text-hot'}"
+								>
+									{#if player.lastDelta > 0}
+										+{player.lastDelta}{player.lastWagered ? ' · 2X' : ''}
+									{:else if player.lastDelta < 0}
+										{player.lastDelta}{player.lastWagered ? ' · BUST' : ''}
+									{:else if player.lastWagered}
+										BUST
+									{/if}
+								</p>
+							{/key}
 						{/if}
 					</div>
 				</li>
@@ -176,3 +212,114 @@
 		</div>
 	{/if}
 </aside>
+
+<style>
+	.lock-pop {
+		animation: lb-pop 0.45s cubic-bezier(0.18, 1.55, 0.35, 1) both;
+	}
+
+	.score-pop {
+		animation: lb-pop 0.5s cubic-bezier(0.18, 1.5, 0.35, 1) both;
+	}
+
+	.score-shake {
+		animation: lb-shake 0.5s ease-in-out both;
+	}
+
+	.lb-avatar-hop {
+		animation: avatar-hop 0.55s cubic-bezier(0.18, 1.6, 0.35, 1) both;
+	}
+
+	.lb-avatar-cheer {
+		animation: avatar-cheer 0.9s ease-in-out 2;
+	}
+
+	.delta-slam {
+		animation: delta-pop 0.45s cubic-bezier(0.16, 1.55, 0.32, 1) both;
+	}
+
+	@keyframes lb-pop {
+		0% {
+			transform: scale(0.92);
+		}
+		50% {
+			transform: scale(1.06);
+		}
+		100% {
+			transform: scale(1);
+		}
+	}
+
+	@keyframes avatar-hop {
+		0% {
+			transform: translateY(0) scale(1);
+		}
+		45% {
+			transform: translateY(-10px) scale(1.22) rotate(-8deg);
+		}
+		75% {
+			transform: translateY(2px) scale(0.95) rotate(4deg);
+		}
+		100% {
+			transform: translateY(0) scale(1) rotate(0deg);
+		}
+	}
+
+	@keyframes avatar-cheer {
+		0%,
+		100% {
+			transform: translateY(0) rotate(0deg);
+		}
+		35% {
+			transform: translateY(-7px) scale(1.15) rotate(-6deg);
+		}
+		70% {
+			transform: translateY(-2px) scale(1.06) rotate(6deg);
+		}
+	}
+
+	@keyframes lb-shake {
+		0%,
+		100% {
+			transform: translateX(0);
+		}
+		20% {
+			transform: translateX(-8px);
+		}
+		40% {
+			transform: translateX(8px);
+		}
+		60% {
+			transform: translateX(-5px);
+		}
+		80% {
+			transform: translateX(4px);
+		}
+	}
+
+	@keyframes delta-pop {
+		0% {
+			opacity: 0;
+			transform: translateY(6px) scale(0.65);
+		}
+		65% {
+			opacity: 1;
+			transform: translateY(-2px) scale(1.18);
+		}
+		100% {
+			opacity: 1;
+			transform: translateY(0) scale(1);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.lock-pop,
+		.score-pop,
+		.score-shake,
+		.lb-avatar-hop,
+		.lb-avatar-cheer,
+		.delta-slam {
+			animation: none;
+		}
+	}
+</style>

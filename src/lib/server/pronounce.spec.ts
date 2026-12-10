@@ -38,13 +38,14 @@ describe('GameRoom engagement audio features', () => {
 			showRules: false,
 			basePoints: 800,
 			speedBonus: false,
+			spicyBonus: false,
 			hostVoice: true,
 			music: true
 		});
 		room.start();
 
 		const view = room.snapshot('player', player.playerId);
-		const correct = view.choices?.find((c) => c.text.includes('école'));
+		const correct = view.choices?.find((c) => c.text === 'Tu veux qu’on se voie après l’école ?');
 		expect(correct).toBeTruthy();
 		room.answer(player.playerId, { choiceId: correct?.id });
 

@@ -140,6 +140,11 @@ describe('hands and seats', () => {
 		expect(
 			tilesMatch(['Je', "n'", 'ai', 'pas', "d'", 'argent'], ['Je', 'n’ai', 'pas', 'd’argent'])
 		).toBe(true);
+		expect(tilesMatch(['Je', 'n', 'ai', 'pas', 'd', 'argent'], ['Je', 'n’ai', 'pas', 'd’argent'])).toBe(
+			true
+		);
+		expect(tilesMatch(['C', 'est', 'ma', 'blonde'], ['C’est', 'ma', 'blonde'])).toBe(true);
+		expect(tilesMatch(['qu', 'on', 'y', 'va'], ["qu'on", 'y', 'va'])).toBe(true);
 	});
 
 	it('rotates a 3-player hot seat and blocks short rooms', () => {

@@ -81,7 +81,7 @@
 		});
 	}
 
-	function send(type: string, extra: Record<string, string> = {}) {
+	function send(type: string, extra: Record<string, unknown> = {}) {
 		if (!host) return;
 		tapHaptic('light');
 		if (type === 'teams') {
@@ -89,7 +89,7 @@
 			for (const player of snap?.players ?? []) {
 				if (player.team) teams[player.id] = player.team;
 			}
-			teams[extra.playerId] = extra.team as Team;
+			teams[String(extra.playerId)] = extra.team as Team;
 			void client.send(host.code, { type: 'teams', teams, hostToken: host.hostToken });
 			return;
 		}
@@ -148,6 +148,7 @@
 			rounds={snap.rounds}
 			roundMode={snap.roundMode}
 			isFinalRound={snap.isFinalRound}
+			scatter={snap.scatter}
 			onchange={(next: GameSettings) => {
 				const current = host;
 				if (!current) return;

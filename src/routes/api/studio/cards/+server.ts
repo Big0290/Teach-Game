@@ -24,7 +24,9 @@ import {
 export const GET: RequestHandler = async ({ url }) => {
 	if (!isDbConfigured()) {
 		return json(
-			{ error: 'DATABASE_URL is not configured. Start with Docker Compose or configure PostgreSQL.' },
+			{
+				error: 'DATABASE_URL is not configured. Start with Docker Compose or configure PostgreSQL.'
+			},
 			{ status: 503 }
 		);
 	}
@@ -141,6 +143,9 @@ function toDraftInput(
 			distractors: card.distractors,
 			realMeaning: card.realMeaning,
 			forbidden: card.forbidden,
+			imposterHint: card.imposterHint,
+			prompts: card.prompts,
+			letters: card.letters,
 			editorNotes: typeof raw.editorNotes === 'string' ? raw.editorNotes.trim() || null : null,
 			aiVerified: raw.aiVerified === true
 		}
@@ -160,7 +165,9 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (Array.isArray(body.cards)) {
 		const validDrafts: CardDraftInput[] = [];
 		const rejected: { index: number; errors: string[] }[] = [];
-		const defaultStatus: CardStatus = isCardStatus(body.defaultStatus) ? body.defaultStatus : 'draft';
+		const defaultStatus: CardStatus = isCardStatus(body.defaultStatus)
+			? body.defaultStatus
+			: 'draft';
 		const defaultDeckId = parseDeckId(body.defaultDeckId);
 
 		body.cards.forEach((item, index) => {
@@ -183,7 +190,10 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const parsed = toDraftInput(body, 'draft', null);
 	if (!parsed.ok || !parsed.draft) {
-		return json({ error: parsed.errors[0] ?? 'Invalid card.', errors: parsed.errors }, { status: 400 });
+		return json(
+			{ error: parsed.errors[0] ?? 'Invalid card.', errors: parsed.errors },
+			{ status: 400 }
+		);
 	}
 	const card = await createCard(parsed.draft);
 	const [counts, decks] = await Promise.all([getStudioCounts(), listDecks()]);

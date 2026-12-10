@@ -32,6 +32,257 @@ export function tokenizeFrenchPhrase(phrase: string): string[] {
 		.filter(Boolean);
 }
 
+const FRENCH_STOPWORDS = new Set([
+	'le',
+	'la',
+	'les',
+	'un',
+	'une',
+	'des',
+	'de',
+	'du',
+	'd',
+	'l',
+	'je',
+	'j',
+	'tu',
+	'il',
+	'elle',
+	'on',
+	'nous',
+	'vous',
+	'ils',
+	'elles',
+	'ce',
+	'cet',
+	'cette',
+	'ces',
+	'c',
+	'est',
+	'sont',
+	'a',
+	'au',
+	'aux',
+	'en',
+	'et',
+	'ou',
+	'que',
+	'qu',
+	'qui',
+	'ne',
+	'n',
+	'pas',
+	'se',
+	's',
+	'me',
+	'm',
+	'te',
+	't',
+	'mon',
+	'ma',
+	'mes',
+	'ton',
+	'ta',
+	'tes',
+	'son',
+	'sa',
+	'ses',
+	'y',
+	'ca'
+]);
+
+const ENGLISH_STOPWORDS = new Set([
+	'the',
+	'that',
+	'this',
+	'with',
+	'from',
+	'have',
+	'your',
+	'about',
+	'there',
+	'their',
+	'would',
+	'could',
+	'should',
+	'want',
+	'going',
+	'after',
+	'before',
+	'please',
+	'really',
+	'very',
+	'what',
+	'when',
+	'where',
+	'which'
+]);
+
+function stripAccents(value: string): string {
+	return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function contentStem(token: string): string {
+	const ascii = stripAccents(token);
+	if (ascii.length >= 6) return ascii.slice(0, 5);
+	if (ascii.length >= 4 && ascii.endsWith('s')) return ascii.slice(0, -1);
+	return ascii;
+}
+
+function frenchContentTokens(value: string): string[] {
+	const raw = stripAccents(normFrench(value))
+		.split(/[\s'-]+/)
+		.filter(Boolean);
+	const content = raw.filter((token) => !FRENCH_STOPWORDS.has(token));
+	return content.length > 0 ? content : raw;
+}
+
+function extractNumbers(value: string): string[] {
+	return (normFrench(value).match(/\d+/g) ?? []).sort();
+}
+
+function levenshtein(a: string, b: string): number {
+	const m = a.length;
+	const n = b.length;
+	if (m === 0) return n;
+	if (n === 0) return m;
+	let prev = Array.from({ length: n + 1 }, (_, i) => i);
+	let curr = new Array<number>(n + 1);
+	for (let i = 1; i <= m; i += 1) {
+		curr[0] = i;
+		for (let j = 1; j <= n; j += 1) {
+			const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+			curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+		}
+		[prev, curr] = [curr, prev];
+	}
+	return prev[n];
+}
+
+export function isNearDuplicateFrench(
+	candidate: string,
+	existing: string
+): { similar: boolean; score: number } {
+	const normA = normFrench(candidate);
+	const normB = normFrench(existing);
+	if (!normA || !normB) return { similar: false, score: 0 };
+	if (normA === normB) return { similar: true, score: 1 };
+
+	// Distinct explicit numbers (e.g. "huit heures" / "item 1" vs "item 2") are distinct targets.
+	const numsA = extractNumbers(normA);
+	const numsB = extractNumbers(normB);
+	if (numsA.join(',') !== numsB.join(',')) return { similar: false, score: 0 };
+
+	const tokensA = frenchContentTokens(normA);
+	const tokensB = frenchContentTokens(normB);
+	if (tokensA.length === 0 || tokensB.length === 0) return { similar: false, score: 0 };
+
+	if (tokensA.length === 1 && tokensB.length === 1) {
+		const a = tokensA[0];
+		const b = tokensB[0];
+		const maxLen = Math.max(a.length, b.length);
+		const similarity = maxLen === 0 ? 1 : 1 - levenshtein(a, b) / maxLen;
+		return { similar: similarity >= 0.82, score: similarity };
+	}
+
+	const setA = new Set(tokensA.map(contentStem));
+	const setB = new Set(tokensB.map(contentStem));
+	let shared = 0;
+	for (const stem of setA) {
+		if (setB.has(stem)) shared += 1;
+	}
+	const union = new Set([...setA, ...setB]).size;
+	const jaccard = union > 0 ? shared / union : 0;
+	const minLen = Math.min(setA.size, setB.size);
+	const containment = minLen > 0 ? shared / minLen : 0;
+	const similar = shared >= 2 && (jaccard >= 0.65 || (minLen >= 3 && containment >= 0.85));
+	return { similar, score: Math.max(jaccard, minLen >= 3 ? containment : 0) };
+}
+
+export function findNearDuplicate(
+	candidate: string,
+	existingTargets: readonly string[]
+): string | null {
+	for (const target of existingTargets) {
+		if (isNearDuplicateFrench(candidate, target).similar) return target;
+	}
+	return null;
+}
+
+function terminalPunctuation(text: string): '?' | '!' | '.' | '' {
+	const trimmed = text.trim();
+	const last = trimmed[trimmed.length - 1];
+	if (last === '?' || last === '!' || last === '.') return last;
+	return '';
+}
+
+export function auditEclairDistractors(choices: Choice[], englishPrompt = ''): string[] {
+	const errors: string[] = [];
+	const correct = choices.find((c) => c.correct);
+	const wrong = choices.filter((c) => !c.correct);
+	if (!correct || wrong.length < 3) return errors;
+
+	// 1. Terminal punctuation parity: prevent "?" or "!" from singling out the answer.
+	const correctPunct = terminalPunctuation(correct.text);
+	const wrongPuncts = wrong.map((c) => terminalPunctuation(c.text));
+	if (correctPunct === '?') {
+		const wrongQuestions = wrongPuncts.filter((p) => p === '?').length;
+		if (wrongQuestions < wrong.length) {
+			errors.push('All Éclair choices must end with "?" when the correct answer is a question.');
+		}
+	} else {
+		const wrongNonQuestions = wrongPuncts.filter((p) => p !== '?').length;
+		if (wrongNonQuestions < 2) {
+			errors.push(
+				'Éclair choices must match statement punctuation so "?" cannot give away the answer.'
+			);
+		}
+		if (correctPunct === '!' && wrongPuncts.every((p) => p !== '!')) {
+			errors.push('Do not use "!" only on the correct Éclair choice.');
+		}
+	}
+
+	// 2. Length-band check: prevent a glaringly longer/shorter correct choice.
+	const targetLen = normFrench(correct.text).length;
+	if (targetLen >= 14) {
+		const wrongLens = wrong.map((c) => normFrench(c.text).length);
+		const maxWrong = Math.max(...wrongLens);
+		const minWrong = Math.min(...wrongLens);
+		if (targetLen > maxWrong * 1.75 || targetLen < minWrong * 0.55) {
+			errors.push('Éclair distractors must stay close in length to the French target.');
+		}
+	}
+
+	// 3. Cognate / loanword giveaway check: if a >=5-char English keyword appears verbatim in the
+	// French target (e.g. "poutine", "concert", "pizza"), at least one distractor must share it.
+	if (englishPrompt.trim()) {
+		const engWords = stripAccents(englishPrompt.toLowerCase())
+			.split(/[^a-z]+/)
+			.filter((w) => w.length >= 5 && !ENGLISH_STOPWORDS.has(w));
+		const targetWords = new Set(
+			stripAccents(normFrench(correct.text))
+				.split(/[\s'-]+/)
+				.filter(Boolean)
+		);
+		const sharedCognates = engWords.filter((w) => targetWords.has(w));
+		for (const cognate of sharedCognates) {
+			const distractorHasCognate = wrong.some((c) =>
+				stripAccents(normFrench(c.text))
+					.split(/[\s'-]+/)
+					.includes(cognate)
+			);
+			if (!distractorHasCognate) {
+				errors.push(
+					`Éclair distractors should also use "${cognate}" so a single cognate does not give away the answer.`
+				);
+				break;
+			}
+		}
+	}
+
+	return errors;
+}
+
 export function defaultDraftForMode(mode: Mode): CardDraftInput {
 	if (mode === 'eclair') {
 		return {
@@ -78,6 +329,33 @@ export function defaultDraftForMode(mode: Mode): CardDraftInput {
 			realMeaning: ''
 		};
 	}
+	if (mode === 'imposter') {
+		return {
+			mode: 'imposter',
+			category: 'food',
+			difficulty: 1,
+			status: 'draft',
+			source: 'manual',
+			englishPrompt: '',
+			frenchTarget: '',
+			pronunciationNote: '',
+			imposterHint: ''
+		};
+	}
+	if (mode === 'scattergories') {
+		return {
+			mode: 'scattergories',
+			category: 'culture',
+			difficulty: 1,
+			status: 'draft',
+			source: 'manual',
+			englishPrompt: '',
+			frenchTarget: '',
+			pronunciationNote: '',
+			prompts: ['', '', '', ''],
+			letters: []
+		};
+	}
 	return {
 		mode: 'taboo',
 		category: 'out',
@@ -93,15 +371,23 @@ export function defaultDraftForMode(mode: Mode): CardDraftInput {
 
 export function validateCard(
 	raw: unknown,
-	options: { fallbackMode?: Mode; fallbackId?: string; defaultCategory?: Category; defaultDifficulty?: 1 | 2 | 3 } = {}
+	options: {
+		fallbackMode?: Mode;
+		fallbackId?: string;
+		defaultCategory?: Category;
+		defaultDifficulty?: 1 | 2 | 3;
+		strictDistractors?: boolean;
+	} = {}
 ): ValidationResult {
 	const source = asRecord(raw);
 	if (!source) return { ok: false, errors: ['Card payload must be an object.'] };
 
-	const mode: Mode | null = isMode(source.mode)
-		? source.mode
-		: (options.fallbackMode ?? null);
-	if (!mode) return { ok: false, errors: ['Mode must be eclair, phrase, bluff, or taboo.'] };
+	const mode: Mode | null = isMode(source.mode) ? source.mode : (options.fallbackMode ?? null);
+	if (!mode)
+		return {
+			ok: false,
+			errors: ['Mode must be eclair, phrase, bluff, taboo, imposter, or scattergories.']
+		};
 
 	const errors: string[] = [];
 	const englishPrompt = cleanText(source.englishPrompt);
@@ -112,7 +398,7 @@ export function validateCard(
 	const rawCategory = cleanText(source.category);
 	const category: Category = isCategory(rawCategory)
 		? rawCategory
-		: options.defaultCategory ?? (mode === 'bluff' ? 'idioms' : 'plans');
+		: (options.defaultCategory ?? (mode === 'bluff' ? 'idioms' : 'plans'));
 
 	const rawDifficulty = Number(source.difficulty);
 	const difficulty: 1 | 2 | 3 =
@@ -149,6 +435,9 @@ export function validateCard(
 		const unique = new Set(parsed.map((choice) => normFrench(choice.text)));
 		if (parsed.length > 0 && unique.size !== parsed.length) {
 			errors.push('All choices must be distinct.');
+		}
+		if (options.strictDistractors && errors.length === 0) {
+			errors.push(...auditEclairDistractors(parsed, englishPrompt));
 		}
 
 		if (errors.length > 0) return { ok: false, errors };
@@ -228,38 +517,103 @@ export function validateCard(
 		};
 	}
 
-	const forbidden = cleanWords(source.forbidden);
-	if (forbidden.length !== 3) {
-		errors.push('Le Mot Interdit cards require exactly 3 forbidden words.');
-	}
-	const normTarget = normFrench(frenchTarget);
-	const normPrompt = normFrench(englishPrompt);
-	if (
-		forbidden.some((word) => {
-			const normWord = normFrench(word);
-			return (normTarget && normWord === normTarget) || (normPrompt && normWord === normPrompt);
-		})
-	) {
-		errors.push('Forbidden words cannot repeat the French target or English prompt.');
-	}
-	const uniqueForbidden = new Set(forbidden.map((word) => normFrench(word)));
-	if (forbidden.length > 0 && uniqueForbidden.size !== forbidden.length) {
-		errors.push('All 3 forbidden words must be distinct.');
+	if (mode === 'imposter') {
+		const imposterHint = cleanText(source.imposterHint);
+		if (!imposterHint) {
+			errors.push('L’Imposteur cards require a category/theme hint for the Imposter.');
+		} else if (frenchTarget && normFrench(imposterHint) === normFrench(frenchTarget)) {
+			errors.push('Imposter hint cannot repeat the secret French word.');
+		}
+		if (errors.length > 0) return { ok: false, errors };
+		return {
+			ok: true,
+			errors: [],
+			card: {
+				id,
+				mode: 'imposter',
+				category,
+				difficulty,
+				englishPrompt,
+				frenchTarget,
+				pronunciationNote,
+				imposterHint
+			}
+		};
 	}
 
-	if (errors.length > 0) return { ok: false, errors };
-	return {
-		ok: true,
-		errors: [],
-		card: {
-			id,
-			mode: 'taboo',
-			category,
-			difficulty,
-			englishPrompt,
-			frenchTarget,
-			pronunciationNote,
-			forbidden
+	if (mode === 'scattergories') {
+		const prompts = cleanWords(source.prompts);
+		if (prompts.length !== 4) {
+			errors.push('Le Petit Bac sheets require exactly 4 non-empty category prompts.');
 		}
-	};
+		const uniquePrompts = new Set(prompts.map((item) => normFrench(item)));
+		if (prompts.length > 0 && uniquePrompts.size !== prompts.length) {
+			errors.push('All 4 category prompts must be distinct.');
+		}
+		const rawLetters = cleanWords(source.letters)
+			.map((ch) =>
+				ch
+					.normalize('NFD')
+					.replace(/[\u0300-\u036f]/g, '')
+					.toUpperCase()
+					.slice(0, 1)
+			)
+			.filter((ch) => /^[A-Z]$/.test(ch));
+		const letters = [...new Set(rawLetters)];
+		if (errors.length > 0) return { ok: false, errors };
+		return {
+			ok: true,
+			errors: [],
+			card: {
+				id,
+				mode: 'scattergories',
+				category,
+				difficulty,
+				englishPrompt,
+				frenchTarget,
+				pronunciationNote,
+				prompts,
+				...(letters.length > 0 ? { letters } : {})
+			}
+		};
+	}
+
+	if (mode === 'taboo') {
+		const forbidden = cleanWords(source.forbidden);
+		if (forbidden.length !== 3) {
+			errors.push('Le Mot Interdit cards require exactly 3 forbidden words.');
+		}
+		const normTarget = normFrench(frenchTarget);
+		const normPrompt = normFrench(englishPrompt);
+		if (
+			forbidden.some((word) => {
+				const normWord = normFrench(word);
+				return (normTarget && normWord === normTarget) || (normPrompt && normWord === normPrompt);
+			})
+		) {
+			errors.push('Forbidden words cannot repeat the French target or English prompt.');
+		}
+		const uniqueForbidden = new Set(forbidden.map((word) => normFrench(word)));
+		if (forbidden.length > 0 && uniqueForbidden.size !== forbidden.length) {
+			errors.push('All 3 forbidden words must be distinct.');
+		}
+
+		if (errors.length > 0) return { ok: false, errors };
+		return {
+			ok: true,
+			errors: [],
+			card: {
+				id,
+				mode: 'taboo',
+				category,
+				difficulty,
+				englishPrompt,
+				frenchTarget,
+				pronunciationNote,
+				forbidden
+			}
+		};
+	}
+
+	return { ok: false, errors: ['Unsupported card mode.'] };
 }

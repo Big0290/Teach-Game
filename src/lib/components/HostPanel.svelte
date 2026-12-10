@@ -9,7 +9,8 @@
 		Mode,
 		Phase,
 		PublicDeck,
-		PublicPlayer
+		PublicPlayer,
+		ScatterView
 	} from '#lib/game/types.ts';
 
 	let {
@@ -25,6 +26,7 @@
 		rounds = 1,
 		roundMode = 'eclair',
 		isFinalRound = false,
+		scatter = null,
 		onchange,
 		onaction
 	}: {
@@ -40,8 +42,9 @@
 		rounds?: number;
 		roundMode?: Mode;
 		isFinalRound?: boolean;
+		scatter?: ScatterView | null;
 		onchange: (settings: GameSettings) => void;
-		onaction: (type: string, extra?: Record<string, string>) => void;
+		onaction: (type: string, extra?: Record<string, unknown>) => void;
 	} = $props();
 
 	let now = $state(Date.now());
@@ -49,14 +52,23 @@
 	let confirmReset = $state(false);
 	let decks = $state.raw<PublicDeck[]>([]);
 	let categories = $state.raw<CategoryInfo[]>([...CATEGORY_CATALOG]);
-	let totalApproved = $state<Record<Mode, number>>({ eclair: 0, phrase: 0, bluff: 0, taboo: 0 });
+	let totalApproved = $state<Record<Mode, number>>({
+		eclair: 0,
+		phrase: 0,
+		bluff: 0,
+		taboo: 0,
+		imposter: 0,
+		scattergories: 0
+	});
 	let aiConfigured = $state(true);
 
 	const modes: { id: Mode; label: string; hint: string }[] = [
 		{ id: 'eclair', label: 'Éclair', hint: 'Speed picks' },
 		{ id: 'phrase', label: 'Phrase', hint: 'Word tiles' },
 		{ id: 'bluff', label: 'Bluff', hint: 'Fake meanings' },
-		{ id: 'taboo', label: 'Interdit', hint: 'Team clues' }
+		{ id: 'taboo', label: 'Interdit', hint: 'Team clues' },
+		{ id: 'imposter', label: 'Imposteur', hint: 'Secret word & clues' },
+		{ id: 'scattergories', label: 'Petit Bac', hint: 'Letter categories' }
 	];
 
 	function countForMode(counts: Record<Mode, number>, mode: GameMode): number {
@@ -69,19 +81,37 @@
 		if (mode === 'phrase') return 'La Phrase';
 		if (mode === 'bluff') return 'Le Bluff';
 		if (mode === 'taboo') return 'Interdit';
+		if (mode === 'imposter') return 'L’Imposteur';
+		if (mode === 'scattergories') return 'Le Petit Bac';
 		return 'Éclair';
 	}
 
 	const setup = $derived(phase === 'lobby' || phase === 'results');
-	const revealing = $derived(phase === 'reveal' || phase === 'bluff-reveal');
+	const revealing = $derived(
+		phase === 'reveal' ||
+			phase === 'bluff-reveal' ||
+			phase === 'imposter-reveal' ||
+			phase === 'scatter-reveal'
+	);
 	const awaitingAnswers = $derived(
-		phase === 'question' || phase === 'bluff-write' || phase === 'bluff-vote'
+		phase === 'question' ||
+			phase === 'bluff-write' ||
+			phase === 'bluff-vote' ||
+			phase === 'imposter-clue' ||
+			phase === 'imposter-vote' ||
+			phase === 'scatter-write'
 	);
 	const left = $derived(endsAt ? Math.max(0, Math.ceil((endsAt - now) / 1000)) : null);
 	const autoLeft = $derived(
 		autoAdvanceAt ? Math.max(0, Math.ceil((autoAdvanceAt - now) / 1000)) : null
 	);
 	const readyCount = $derived(players.filter((player) => player.lockedIn).length);
+	const onlineCount = $derived(players.filter((player) => player.connected).length);
+	const canExtendTimer = $derived(
+		left !== null ||
+			(paused && (awaitingAnswers || phase === 'taboo')) ||
+			(revealing && settings.autoAdvance)
+	);
 	const deckSelectValue = $derived(
 		settings.ai ? 'ai' : settings.deckId ? `deck:${settings.deckId}` : 'all'
 	);
@@ -97,6 +127,12 @@
 		}
 		if (settings.mode === 'bluff') {
 			return `Truth +${settings.bluffTruth} · Fool +${settings.bluffFool} · Vote ${settings.voteSeconds}s`;
+		}
+		if (settings.mode === 'imposter') {
+			return `Catch +${settings.imposterCatch} · Escape +${settings.imposterEscape} · Vote ${settings.voteSeconds}s`;
+		}
+		if (settings.mode === 'scattergories') {
+			return `Unique +${settings.scatterUnique} · Sheet +200 · AI Judge`;
 		}
 		const extras = [
 			`${settings.basePoints} pts`,
@@ -174,7 +210,10 @@
 			| 'bluffTruth'
 			| 'bluffFool'
 			| 'tabooWord'
-			| 'tabooPenalty',
+			| 'tabooPenalty'
+			| 'imposterCatch'
+			| 'imposterEscape'
+			| 'scatterUnique',
 		delta: number,
 		min: number,
 		max: number
@@ -244,19 +283,29 @@
 								: phase}
 			</p>
 
-			<p class="mt-2 font-sans text-sm font-bold text-paper/85 sm:text-base">
-				{#if phase === 'intro'}
-					Everyone read the TV — tap Start Round 1 when ready
-				{:else if revealing && autoAdvancePaused}
-					{paused ? 'Auto-next paused' : 'Waiting for mic pronunciation bonus…'}
-				{:else if revealing && autoLeft !== null}
-					Auto-advancing to next round in {autoLeft}s
-				{:else if revealing}
-					Manual pacing — tap Next when ready
-				{:else}
-					{readyCount} of {players.length} locked in
-				{/if}
-			</p>
+			<div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+				<p class="font-sans text-sm font-bold text-paper/85 sm:text-base">
+					{#if phase === 'intro'}
+						Everyone ready with the rules — tap Start Round 1 when set
+					{:else if revealing && autoAdvancePaused}
+						{paused ? 'Auto-next paused' : 'Waiting for mic pronunciation bonus…'}
+					{:else if revealing && autoLeft !== null}
+						Auto-advancing to next round in {autoLeft}s
+					{:else if revealing}
+						Manual pacing — tap Next when ready
+					{:else}
+						{readyCount} of {players.length} locked in
+					{/if}
+				</p>
+				<span
+					class="rounded-full px-2.5 py-0.5 font-sans text-xs font-extrabold {onlineCount ===
+					players.length
+						? 'bg-lime/15 text-lime'
+						: 'bg-gold/15 text-gold'}"
+				>
+					● {onlineCount}/{players.length} live
+				</span>
+			</div>
 
 			{#if awaitingAnswers && players.length > 0}
 				<div class="mt-3 flex flex-wrap gap-1.5 border-t border-white/10 pt-3">
@@ -264,7 +313,9 @@
 						<span
 							class="flex items-center gap-1.5 rounded-full py-0.5 pr-2.5 pl-1 font-sans text-xs font-extrabold {player.lockedIn
 								? 'bg-lime text-ink'
-								: 'bg-white/10 text-paper/75'}"
+								: player.connected
+									? 'bg-white/10 text-paper/85'
+									: 'bg-white/5 text-paper/45'}"
 						>
 							<PlayerAvatar
 								avatar={player.avatar}
@@ -273,7 +324,12 @@
 								name={player.name}
 								size="xs"
 							/>
-							{player.name}{player.lockedIn ? ' ✓' : ''}
+							<span
+								class="h-2 w-2 rounded-full {player.connected ? 'bg-emerald-400' : 'bg-paper/35'}"
+								title={player.connected ? 'Live' : 'Offline'}
+							></span>
+							{player.name}
+							<span class="opacity-80">{player.lockedIn ? '✓' : '…'}</span>
 						</span>
 					{/each}
 				</div>
@@ -288,6 +344,12 @@
 			>
 				Start Round 1
 			</button>
+		{:else if phase === 'scatter-judging'}
+			<p
+				class="rounded-[1.75rem] bg-gold/20 py-5 text-center text-xl font-black text-gold uppercase"
+			>
+				Judging French answers…
+			</p>
 		{:else if revealing}
 			<button
 				type="button"
@@ -296,6 +358,45 @@
 			>
 				{round >= rounds && settings.mode !== 'taboo' ? 'Show Final Podium' : 'Next Round'}
 			</button>
+			{#if phase === 'scatter-reveal' && scatter?.categories}
+				<section class="grid gap-2.5 rounded-3xl border border-white/15 bg-white/8 p-3.5">
+					<div class="flex items-center justify-between gap-2">
+						<p class="text-xs font-black tracking-[0.22em] text-lime uppercase">
+							Host Override · Letter {scatter.letter}
+						</p>
+						<span class="font-sans text-[11px] font-bold text-paper/65">Tap answer to flip</span>
+					</div>
+					{#each scatter.categories as cat (cat.index)}
+						{@const nonBlank = cat.answers.filter((a) => a.raw.trim())}
+						{#if nonBlank.length > 0}
+							<div class="grid gap-1.5">
+								<p class="font-sans text-[11px] font-extrabold text-gold uppercase">
+									{cat.index + 1}. {cat.prompt}
+								</p>
+								<div class="flex flex-wrap gap-1.5">
+									{#each nonBlank as ans (ans.playerId)}
+										<button
+											type="button"
+											class="rounded-xl border px-2.5 py-1.5 font-sans text-xs font-extrabold transition active:scale-95 {ans.valid
+												? 'border-lime/55 bg-lime/15 text-lime'
+												: 'border-hot/55 bg-hot/15 text-hot'}"
+											onclick={() =>
+												onaction('scatter-override', {
+													playerId: ans.playerId,
+													categoryIndex: cat.index,
+													valid: !ans.valid
+												})}
+										>
+											{ans.valid ? '✓' : '✗'}
+											{ans.playerName}: {ans.raw}
+										</button>
+									{/each}
+								</div>
+							</div>
+						{/if}
+					{/each}
+				</section>
+			{/if}
 		{:else if phase === 'writing'}
 			<button
 				type="button"
@@ -342,6 +443,24 @@
 				>
 					{paused ? 'Resume' : 'Pause'}
 				</button>
+				{#if canExtendTimer}
+					<div class="grid grid-cols-2 gap-1.5">
+						<button
+							type="button"
+							class="rounded-2xl bg-lime/20 px-2 py-3.5 text-base font-black text-lime transition active:scale-[0.98] sm:py-4"
+							onclick={() => onaction('extend-timer', { seconds: 15 })}
+						>
+							+15s
+						</button>
+						<button
+							type="button"
+							class="rounded-2xl bg-lime/20 px-2 py-3.5 text-base font-black text-lime transition active:scale-[0.98] sm:py-4"
+							onclick={() => onaction('extend-timer', { seconds: 30 })}
+						>
+							+30s
+						</button>
+					</div>
+				{/if}
 				<button
 					type="button"
 					class="rounded-2xl bg-white/10 px-3 py-3.5 text-base font-black transition active:scale-[0.98] sm:py-4"
@@ -375,6 +494,35 @@
 			</div>
 		{/if}
 	{:else}
+		{#if phase === 'results'}
+			<section class="grid gap-3 rounded-[1.75rem] border border-lime/50 bg-lime/15 px-4 py-4">
+				<div class="flex items-center justify-between gap-2">
+					<p class="text-xs font-black tracking-[0.25em] text-lime uppercase">
+						Final Podium Live on TV
+					</p>
+					<span class="rounded-full bg-ink/50 px-2.5 py-0.5 font-sans text-xs font-bold text-paper">
+						{players.length} players
+					</span>
+				</div>
+				<div class="grid grid-cols-2 gap-2">
+					<button
+						type="button"
+						disabled={Boolean(startBlock)}
+						class="rounded-2xl bg-lime py-3.5 text-lg font-black text-ink uppercase transition active:scale-[0.98] disabled:opacity-40"
+						onclick={() => onaction('start')}
+					>
+						Play Again
+					</button>
+					<button
+						type="button"
+						class="rounded-2xl bg-white/15 py-3.5 text-base font-black text-paper uppercase transition active:scale-[0.98]"
+						onclick={() => onaction('next')}
+					>
+						Back to Lobby
+					</button>
+				</div>
+			</section>
+		{/if}
 		<div class="grid gap-2">
 			<p class="px-1 text-xs font-black tracking-[0.28em] text-lime uppercase">
 				1. Choose Game Mode
@@ -550,30 +698,61 @@
 						</span>
 					</button>
 
-					<button
-						type="button"
-						aria-pressed={settings.allowWager}
-						class="flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-3 text-left transition active:scale-[0.98] {settings.allowWager
-							? 'border-gold/60 bg-gold/15 text-paper'
-							: 'border-white/10 bg-white/8 text-paper/75'}"
-						onclick={() => update({ allowWager: !settings.allowWager })}
-					>
-						<span class="min-w-0">
-							<span class="block font-sans text-sm leading-tight font-extrabold">
-								2x All-In Wager
-							</span>
-							<span class="block font-sans text-[11px] font-semibold opacity-75">
-								{settings.allowWager ? '+2x / −500 risk' : 'Disabled'}
-							</span>
-						</span>
-						<span
-							class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-black uppercase {settings.allowWager
-								? 'bg-gold text-ink'
-								: 'bg-white/15 text-paper/70'}"
+					{#if settings.mode !== 'scattergories'}
+						<button
+							type="button"
+							aria-pressed={settings.allowWager}
+							class="flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-3 text-left transition active:scale-[0.98] {settings.allowWager
+								? 'border-gold/60 bg-gold/15 text-paper'
+								: 'border-white/10 bg-white/8 text-paper/75'}"
+							onclick={() => update({ allowWager: !settings.allowWager })}
 						>
-							{settings.allowWager ? 'On' : 'Off'}
-						</span>
-					</button>
+							<span class="min-w-0">
+								<span class="block font-sans text-sm leading-tight font-extrabold">
+									2x All-In Wager
+								</span>
+								<span class="block font-sans text-[11px] font-semibold opacity-75">
+									{settings.allowWager ? '+2x / −500 risk' : 'Disabled'}
+								</span>
+							</span>
+							<span
+								class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-black uppercase {settings.allowWager
+									? 'bg-gold text-ink'
+									: 'bg-white/15 text-paper/70'}"
+							>
+								{settings.allowWager ? 'On' : 'Off'}
+							</span>
+						</button>
+					{/if}
+
+					{#if settings.mode === 'bluff' || settings.mode === 'mix'}
+						<button
+							type="button"
+							aria-pressed={settings.bluffAssist}
+							class="col-span-2 flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-3 text-left transition active:scale-[0.98] {settings.bluffAssist
+								? 'border-lime/60 bg-lime/15 text-paper'
+								: 'border-white/10 bg-white/8 text-paper/75'}"
+							onclick={() => update({ bluffAssist: !settings.bluffAssist })}
+						>
+							<span class="min-w-0">
+								<span class="block font-sans text-sm leading-tight font-extrabold">
+									Bluff Auto-Decoys
+								</span>
+								<span class="block font-sans text-[11px] font-semibold opacity-75">
+									{settings.bluffAssist
+										? 'Auto-fills missing lies so rounds never stall'
+										: 'Player-written lies only'}
+								</span>
+							</span>
+							<span
+								class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-black uppercase {settings.bluffAssist
+									? 'bg-lime text-ink'
+									: 'bg-white/15 text-paper/70'}"
+							>
+								{settings.bluffAssist ? 'On' : 'Off'}
+							</span>
+						</button>
+					{/if}
 				{/if}
 			</div>
 
@@ -829,6 +1008,106 @@
 					</div>
 				{/if}
 
+				{#if settings.mode === 'imposter'}
+					<div class="grid grid-cols-2 gap-2">
+						<div class="rounded-2xl bg-white/8 p-2.5">
+							<p class="text-[11px] font-black tracking-wider text-paper/75 uppercase">Vote Sec</p>
+							<div class="mt-1.5 flex items-center justify-between">
+								<button
+									type="button"
+									class="h-9 w-9 rounded-xl bg-ink text-lg font-black"
+									onclick={() => stepNumber('voteSeconds', -5, 5, 90)}
+								>
+									-
+								</button>
+								<span class="text-xl font-black tabular-nums">{settings.voteSeconds}s</span>
+								<button
+									type="button"
+									class="h-9 w-9 rounded-xl bg-ink text-lg font-black"
+									onclick={() => stepNumber('voteSeconds', 5, 5, 90)}
+								>
+									+
+								</button>
+							</div>
+						</div>
+						<div class="rounded-2xl bg-white/8 p-2.5">
+							<p class="text-[11px] font-black tracking-wider text-paper/75 uppercase">Catch Pts</p>
+							<div class="mt-1.5 flex items-center justify-between">
+								<button
+									type="button"
+									class="h-9 w-9 rounded-xl bg-ink text-lg font-black"
+									onclick={() => stepNumber('imposterCatch', -100, 100, 5000)}
+								>
+									-
+								</button>
+								<span class="text-xl font-black tabular-nums">{settings.imposterCatch}</span>
+								<button
+									type="button"
+									class="h-9 w-9 rounded-xl bg-ink text-lg font-black"
+									onclick={() => stepNumber('imposterCatch', 100, 100, 5000)}
+								>
+									+
+								</button>
+							</div>
+						</div>
+					</div>
+					<div class="rounded-2xl bg-white/8 p-2.5">
+						<div class="flex items-center justify-between">
+							<p class="text-[11px] font-black tracking-wider text-paper/75 uppercase">
+								Imposter Escape Bonus
+							</p>
+							<div class="flex items-center gap-2">
+								<button
+									type="button"
+									class="h-9 w-9 rounded-xl bg-ink text-lg font-black"
+									onclick={() => stepNumber('imposterEscape', -100, 100, 5000)}
+								>
+									-
+								</button>
+								<span class="min-w-12 text-center text-xl font-black tabular-nums">
+									{settings.imposterEscape}
+								</span>
+								<button
+									type="button"
+									class="h-9 w-9 rounded-xl bg-ink text-lg font-black"
+									onclick={() => stepNumber('imposterEscape', 100, 100, 5000)}
+								>
+									+
+								</button>
+							</div>
+						</div>
+					</div>
+				{/if}
+
+				{#if settings.mode === 'scattergories'}
+					<div class="rounded-2xl bg-white/8 p-2.5">
+						<div class="flex items-center justify-between">
+							<p class="text-[11px] font-black tracking-wider text-paper/75 uppercase">
+								Unique Answer Points
+							</p>
+							<div class="flex items-center gap-2">
+								<button
+									type="button"
+									class="h-9 w-9 rounded-xl bg-ink text-lg font-black"
+									onclick={() => stepNumber('scatterUnique', -50, 50, 2000)}
+								>
+									-
+								</button>
+								<span class="min-w-12 text-center text-xl font-black tabular-nums">
+									{settings.scatterUnique}
+								</span>
+								<button
+									type="button"
+									class="h-9 w-9 rounded-xl bg-ink text-lg font-black"
+									onclick={() => stepNumber('scatterUnique', 50, 50, 2000)}
+								>
+									+
+								</button>
+							</div>
+						</div>
+					</div>
+				{/if}
+
 				{#if settings.mode === 'taboo'}
 					<div class="grid grid-cols-2 gap-2">
 						<div class="rounded-2xl bg-white/8 p-2.5">
@@ -878,7 +1157,7 @@
 							</div>
 						</div>
 					</div>
-				{:else if settings.mode !== 'bluff'}
+				{:else if settings.mode === 'eclair' || settings.mode === 'phrase' || settings.mode === 'mix'}
 					<div class="grid grid-cols-2 gap-2">
 						<div class="rounded-2xl bg-white/8 p-2.5">
 							<p class="text-[11px] font-black tracking-wider text-paper/75 uppercase">
@@ -928,7 +1207,7 @@
 				{/if}
 
 				<div class="grid gap-2 font-sans text-sm font-bold">
-					{#if settings.mode !== 'taboo' && settings.mode !== 'bluff'}
+					{#if settings.mode === 'eclair' || settings.mode === 'phrase' || settings.mode === 'mix'}
 						<button
 							type="button"
 							aria-pressed={settings.speedBonus}
@@ -944,25 +1223,42 @@
 								{settings.speedBonus ? 'On' : 'Off'}
 							</span>
 						</button>
+						<button
+							type="button"
+							aria-pressed={settings.spicyBonus}
+							class="flex items-center justify-between rounded-2xl bg-white/8 px-3.5 py-2.5"
+							onclick={() => update({ spicyBonus: !settings.spicyBonus })}
+						>
+							<span>Spicy difficulty bonus (+25% pts)</span>
+							<span
+								class="rounded-full px-2.5 py-0.5 text-xs font-extrabold uppercase {settings.spicyBonus
+									? 'bg-hot text-white'
+									: 'bg-white/15 text-paper/65'}"
+							>
+								{settings.spicyBonus ? 'On' : 'Off'}
+							</span>
+						</button>
 					{/if}
 
-					<button
-						type="button"
-						aria-pressed={settings.streaks}
-						class="flex items-center justify-between rounded-2xl bg-white/8 px-3.5 py-2.5"
-						onclick={() => update({ streaks: !settings.streaks })}
-					>
-						<span>Streak multipliers (up to 2x)</span>
-						<span
-							class="rounded-full px-2.5 py-0.5 text-xs font-extrabold uppercase {settings.streaks
-								? 'bg-lime text-ink'
-								: 'bg-white/15 text-paper/65'}"
+					{#if settings.mode === 'eclair' || settings.mode === 'phrase' || settings.mode === 'taboo' || settings.mode === 'mix'}
+						<button
+							type="button"
+							aria-pressed={settings.streaks}
+							class="flex items-center justify-between rounded-2xl bg-white/8 px-3.5 py-2.5"
+							onclick={() => update({ streaks: !settings.streaks })}
 						>
-							{settings.streaks ? 'On' : 'Off'}
-						</span>
-					</button>
+							<span>Streak multipliers (up to 2x)</span>
+							<span
+								class="rounded-full px-2.5 py-0.5 text-xs font-extrabold uppercase {settings.streaks
+									? 'bg-lime text-ink'
+									: 'bg-white/15 text-paper/65'}"
+							>
+								{settings.streaks ? 'On' : 'Off'}
+							</span>
+						</button>
+					{/if}
 
-					{#if settings.mode !== 'taboo'}
+					{#if settings.mode !== 'taboo' && settings.mode !== 'scattergories'}
 						<button
 							type="button"
 							aria-pressed={settings.pronunciation}
@@ -1173,7 +1469,7 @@
 						{settings.hostVoice ? 'On' : 'Off'}
 					</span>
 				</button>
-				{#if !setup && settings.mode !== 'taboo'}
+				{#if !setup && settings.mode !== 'taboo' && settings.mode !== 'scattergories'}
 					<button
 						type="button"
 						aria-pressed={settings.pronunciation}
@@ -1195,58 +1491,99 @@
 	</details>
 
 	{#if players.length > 0}
-		<details class="rounded-2xl border border-white/10 bg-white/6 px-4 py-3">
+		<details open={!setup} class="rounded-2xl border border-white/10 bg-white/6 px-4 py-3">
 			<summary class="flex cursor-pointer list-none items-center justify-between gap-2 font-black">
 				<span>Players &amp; Scores</span>
-				<span class="font-sans text-xs font-bold text-gold">{players.length} in room</span>
+				<span class="font-sans text-xs font-bold text-gold">
+					{onlineCount}/{players.length} live
+				</span>
 			</summary>
-			<div class="mt-3 grid gap-2">
+			<div class="mt-3 grid gap-2.5">
 				{#each players as player (player.id)}
-					<div class="flex items-center justify-between gap-3 rounded-2xl bg-white/8 px-3 py-2">
-						<span
-							class="flex min-w-0 items-center gap-2.5 font-sans text-base font-extrabold {player.connected
-								? ''
-								: 'opacity-45'}"
+					<div class="grid gap-2 rounded-2xl bg-white/8 px-3 py-2.5">
+						<div class="flex items-center justify-between gap-2">
+							<span class="flex min-w-0 items-center gap-2 font-sans text-base font-extrabold">
+								<PlayerAvatar
+									avatar={player.avatar}
+									avatarColor={player.avatarColor}
+									avatarUrl={player.avatarUrl}
+									name={player.name}
+									size="xs"
+								/>
+								<span
+									class="h-2.5 w-2.5 shrink-0 rounded-full {player.connected
+										? 'bg-emerald-400'
+										: 'bg-paper/35'}"
+									title={player.connected ? 'Live' : 'Offline'}
+								></span>
+								<span class="truncate {player.connected ? '' : 'opacity-60'}">{player.name}</span>
+								<span
+									class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-black uppercase {player.connected
+										? 'bg-emerald-400/15 text-emerald-300'
+										: 'bg-white/10 text-paper/50'}"
+								>
+									{player.connected ? 'Live' : 'Offline'}
+								</span>
+							</span>
+							{#if confirmRemove === player.id}
+								<div class="flex shrink-0 items-center gap-1.5">
+									<button
+										type="button"
+										class="rounded-xl bg-hot px-2.5 py-1 text-xs font-black uppercase"
+										onclick={() => {
+											confirmRemove = null;
+											onaction('remove', { playerId: player.id });
+										}}
+									>
+										Confirm
+									</button>
+									<button
+										type="button"
+										class="rounded-xl bg-white/10 px-2.5 py-1 text-xs font-black uppercase"
+										onclick={() => (confirmRemove = null)}
+									>
+										Cancel
+									</button>
+								</div>
+							{:else}
+								<button
+									type="button"
+									class="shrink-0 font-sans text-xs font-extrabold text-gold uppercase"
+									onclick={() => (confirmRemove = player.id)}
+								>
+									Remove
+								</button>
+							{/if}
+						</div>
+
+						<div
+							class="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2"
 						>
-							<PlayerAvatar
-								avatar={player.avatar}
-								avatarColor={player.avatarColor}
-								avatarUrl={player.avatarUrl}
-								name={player.name}
-								size="xs"
-							/>
-							<span class="truncate">{player.name}</span>
-							<span class="text-xs font-bold text-lime tabular-nums">{player.score}</span>
-						</span>
-						{#if confirmRemove === player.id}
-							<div class="flex shrink-0 items-center gap-1.5">
-								<button
-									type="button"
-									class="rounded-xl bg-hot px-2.5 py-1.5 text-xs font-black uppercase"
-									onclick={() => {
-										confirmRemove = null;
-										onaction('remove', { playerId: player.id });
-									}}
-								>
-									Confirm
-								</button>
-								<button
-									type="button"
-									class="rounded-xl bg-white/10 px-2 py-1.5 text-xs font-black uppercase"
-									onclick={() => (confirmRemove = null)}
-								>
-									Cancel
-								</button>
-							</div>
-						{:else}
-							<button
-								type="button"
-								class="shrink-0 font-sans text-xs font-extrabold text-gold uppercase"
-								onclick={() => (confirmRemove = player.id)}
+							<div
+								class="flex flex-wrap items-center gap-2 font-sans text-xs font-extrabold tabular-nums"
 							>
-								Remove
-							</button>
-						{/if}
+								<span class="rounded-lg bg-lime/15 px-2 py-0.5 text-lime">
+									Game {player.gameScore}
+								</span>
+								<span class="rounded-lg bg-white/10 px-2 py-0.5 text-paper/80">
+									Room {player.score}
+								</span>
+							</div>
+							<div class="flex items-center gap-1">
+								{#each [-100, 100, 250, 500] as delta (delta)}
+									<button
+										type="button"
+										class="rounded-lg px-2 py-1 text-xs font-black tabular-nums transition active:scale-95 {delta <
+										0
+											? 'bg-hot/20 text-hot'
+											: 'bg-lime/20 text-lime'}"
+										onclick={() => onaction('adjust-score', { playerId: player.id, delta })}
+									>
+										{delta > 0 ? `+${delta}` : delta}
+									</button>
+								{/each}
+							</div>
+						</div>
 					</div>
 				{/each}
 
@@ -1278,7 +1615,7 @@
 								class="w-full rounded-2xl bg-white/10 py-2.5 font-sans text-sm font-extrabold text-paper/85 uppercase"
 								onclick={() => (confirmReset = true)}
 							>
-								Reset Night Scores
+								Reset Room &amp; Game Scores
 							</button>
 						{/if}
 					</div>

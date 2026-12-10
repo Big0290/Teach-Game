@@ -5,7 +5,18 @@ import type { Card } from '../../game/types';
 export const HOUSE_DECK_SLUG = 'house-deck';
 
 export function payloadFromCard(
-	card: Pick<Card, 'mode' | 'choices' | 'tiles' | 'distractors' | 'realMeaning' | 'forbidden'>
+	card: Pick<
+		Card,
+		| 'mode'
+		| 'choices'
+		| 'tiles'
+		| 'distractors'
+		| 'realMeaning'
+		| 'forbidden'
+		| 'imposterHint'
+		| 'prompts'
+		| 'letters'
+	>
 ): Record<string, unknown> {
 	if (card.mode === 'eclair') {
 		return { choices: card.choices ?? [] };
@@ -19,7 +30,19 @@ export function payloadFromCard(
 	if (card.mode === 'bluff') {
 		return { realMeaning: card.realMeaning ?? '' };
 	}
-	return { forbidden: card.forbidden ?? [] };
+	if (card.mode === 'taboo') {
+		return { forbidden: card.forbidden ?? [] };
+	}
+	if (card.mode === 'imposter') {
+		return { imposterHint: card.imposterHint ?? '' };
+	}
+	if (card.mode === 'scattergories') {
+		return {
+			prompts: card.prompts ?? [],
+			...(card.letters && card.letters.length > 0 ? { letters: card.letters } : {})
+		};
+	}
+	return {};
 }
 
 export async function ensureHouseDeckId(pool: Pool): Promise<number | null> {

@@ -95,6 +95,13 @@ function rowToStudioCard(row: CardRow): StudioCard {
 	if (row.mode === 'taboo' && Array.isArray(payload.forbidden)) {
 		base.forbidden = payload.forbidden as string[];
 	}
+	if (row.mode === 'imposter' && typeof payload.imposterHint === 'string') {
+		base.imposterHint = payload.imposterHint;
+	}
+	if (row.mode === 'scattergories') {
+		if (Array.isArray(payload.prompts)) base.prompts = payload.prompts as string[];
+		if (Array.isArray(payload.letters)) base.letters = payload.letters as string[];
+	}
 
 	return base;
 }
@@ -131,6 +138,9 @@ export function studioCardToCard(card: StudioCard): Card {
 	if (card.distractors) out.distractors = card.distractors;
 	if (card.realMeaning !== undefined) out.realMeaning = card.realMeaning;
 	if (card.forbidden) out.forbidden = card.forbidden;
+	if (card.imposterHint !== undefined) out.imposterHint = card.imposterHint;
+	if (card.prompts) out.prompts = card.prompts;
+	if (card.letters) out.letters = card.letters;
 	return out;
 }
 
@@ -351,7 +361,10 @@ export async function updateCard(
 		tiles: patch.tiles ?? current.tiles,
 		distractors: patch.distractors ?? current.distractors,
 		realMeaning: patch.realMeaning !== undefined ? patch.realMeaning : current.realMeaning,
-		forbidden: patch.forbidden ?? current.forbidden
+		forbidden: patch.forbidden ?? current.forbidden,
+		imposterHint: patch.imposterHint !== undefined ? patch.imposterHint : current.imposterHint,
+		prompts: patch.prompts ?? current.prompts,
+		letters: patch.letters ?? current.letters
 	});
 
 	const approvedSql = nextStatus === 'approved' ? 'COALESCE(approved_at, now())' : 'NULL';
@@ -489,7 +502,10 @@ export async function getApprovedCards(
 }
 
 export async function getRecentFrenchTargets(mode: Mode, limit = 40): Promise<string[]> {
-	if (!getPool()) return houseCards(mode).slice(0, limit).map((card) => card.frenchTarget);
+	if (!getPool())
+		return houseCards(mode)
+			.slice(0, limit)
+			.map((card) => card.frenchTarget);
 	await ensureDbReady();
 	const result = await query<{ french_target: string }>(
 		`
@@ -499,7 +515,7 @@ export async function getRecentFrenchTargets(mode: Mode, limit = 40): Promise<st
 		ORDER BY updated_at DESC
 		LIMIT $2
 		`,
-		[mode, Math.min(100, Math.max(1, limit))]
+		[mode, Math.min(200, Math.max(1, limit))]
 	);
 	return result.rows.map((row) => row.french_target);
 }

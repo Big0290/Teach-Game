@@ -12,7 +12,98 @@ export type ParsedAvatarImage = {
 	contentType: AvatarImageType;
 };
 
-export type StylizeStyle = 'comic' | 'mascot' | 'retro';
+export const AVATAR_STYLES = [
+	'comic',
+	'mascot',
+	'retro',
+	'clay',
+	'pixel',
+	'watercolor',
+	'origami'
+] as const;
+export type StylizeStyle = (typeof AVATAR_STYLES)[number];
+export type RequestedStyle = StylizeStyle | 'auto';
+
+export function isStylizeStyle(value: unknown): value is StylizeStyle {
+	return typeof value === 'string' && (AVATAR_STYLES as readonly string[]).includes(value);
+}
+
+export function pickRandomStyle(exclude?: StylizeStyle | null, seed?: number): StylizeStyle {
+	const pool = exclude ? AVATAR_STYLES.filter((s) => s !== exclude) : [...AVATAR_STYLES];
+	const idx =
+		typeof seed === 'number'
+			? Math.abs(Math.floor(seed)) % pool.length
+			: Math.floor(Math.random() * pool.length);
+	return pool[idx] ?? 'comic';
+}
+
+const EYEWEAR_MENTION_RE =
+	/\b(glasses|sunglasses|shades|goggles|monocle|spectacles|eyewear|lunettes)\b/i;
+
+const COLOR_PALETTES = [
+	'warm coral, sunlit butter yellow, and deep ocean teal',
+	'vivid cobalt blue, tangerine orange, and crisp cream',
+	'forest emerald green, berry magenta, and soft lavender',
+	'electric lime, midnight plum, and golden amber',
+	'sunset peach, sky cyan, and terracotta red',
+	'arctic ice blue, crimson red, and snowy ivory',
+	'mint pistachio, marigold gold, and espresso brown'
+] as const;
+
+const POSE_CUES = [
+	'lively three-quarter angle with a playful grin',
+	'energetic tilted head pose with joyful expression',
+	'confident heroic slightly-low-angle portrait',
+	'cheeky side-glance with raised eyebrow',
+	'laughing mid-cheer portrait with dynamic motion',
+	'warm welcoming close-up with bright expressive eyes'
+] as const;
+
+function styleTemplateFor(
+	style: StylizeStyle,
+	subject: string,
+	palette: string,
+	pose: string,
+	faceDetail: string
+): string {
+	switch (style) {
+		case 'mascot':
+			return `Macro studio photograph of a collectible designer vinyl toy figurine of ${subject}, ${pose}. Smooth molded matte-and-gloss plastic, chunky whimsical proportions, ${faceDetail}, soft studio rim lighting, simple backdrop in ${palette}, no text or logos.`;
+		case 'retro':
+			return `1960s Montreal Expo vintage screen-print poster portrait of ${subject}, ${pose}. Bold flat mid-century geometric shapes, visible risograph paper grain and subtle ink misregistration, ${faceDetail}, palette of ${palette}, graphic poster art, no words or typography.`;
+		case 'clay':
+			return `Stop-motion handcrafted polymer clay character portrait of ${subject}, ${pose}. Tactile sculpted plasticine with subtle handmade textures and miniature felt details, ${faceDetail}, cozy miniature movie-set lighting with shallow depth of field, backdrop in ${palette}, no text.`;
+		case 'pixel':
+			return `Authentic 16-bit SNES retro RPG character portrait of ${subject}, ${pose}. Crisp chunky visible square pixels, classic pixel-art shading and dithering, ${faceDetail}, vibrant arcade colors in ${palette}, clean framed pixel portrait, no text or HUD.`;
+		case 'watercolor':
+			return `Whimsical hand-painted storybook watercolor and loose fountain-pen ink illustration of ${subject}, ${pose}. Expressive sketchy ink contours, soft bleeding pigment washes on textured cotton paper, ${faceDetail}, airy splashes of ${palette}, no text.`;
+		case 'origami':
+			return `Layered 3D cut-paper craft diorama portrait of ${subject}, ${pose}. Stacked die-cut textured cardstock layers casting real soft paper shadows, bold handcrafted collage geometry, ${faceDetail}, vibrant paper palette of ${palette}, no text.`;
+		case 'comic':
+		default:
+			return `Expressive Franco-Belgian bande dessinée comic illustration of ${subject}, ${pose}. Crisp dynamic black brush ink outlines, rich cel-shading with subtle comic halftone texture, ${faceDetail}, vibrant backdrop in ${palette}, no speech bubbles or text.`;
+	}
+}
+
+function editDirectionFor(style: StylizeStyle): string {
+	switch (style) {
+		case 'mascot':
+			return 'a collectible 3D sculpted designer vinyl toy figurine with glossy rim lighting';
+		case 'retro':
+			return 'a 1960s Montreal screen-print poster with bold flat geometric shapes and paper grain';
+		case 'clay':
+			return 'a handcrafted stop-motion polymer clay miniature figurine with tactile sculpted textures';
+		case 'pixel':
+			return 'an authentic 16-bit SNES RPG character portrait with crisp visible square pixels';
+		case 'watercolor':
+			return 'a hand-painted storybook watercolor and loose fountain-pen ink illustration on cotton paper';
+		case 'origami':
+			return 'a layered 3D cut-paper craft diorama made of stacked textured cardstock';
+		case 'comic':
+		default:
+			return 'an expressive Franco-Belgian bande dessinée comic-book illustration with crisp brush ink lines';
+	}
+}
 
 const DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\r\n]+)$/;
 
@@ -75,13 +166,42 @@ export function isAiAvatarConfigured(): boolean {
 
 export function buildAvatarGenerateBody(
 	userPrompt: string,
-	model = aiImageModel()
-): Record<string, unknown> {
+	optionsOrModel?:
+		| string
+		| {
+				style?: RequestedStyle;
+				avoidStyle?: StylizeStyle | null;
+				model?: string;
+				variantSeed?: number;
+		  }
+): Record<string, unknown> & { resolvedStyle?: StylizeStyle } {
+	const opts =
+		typeof optionsOrModel === 'string' ? { model: optionsOrModel } : (optionsOrModel ?? {});
+	const model = opts.model ?? aiImageModel();
+	const style: StylizeStyle =
+		opts.style && opts.style !== 'auto'
+			? opts.style
+			: pickRandomStyle(opts.avoidStyle, opts.variantSeed);
 	const cleaned = userPrompt.trim().slice(0, 120);
-	const prompt = [
-		`Create a fun, bold, family-friendly game-show player avatar portrait: ${cleaned}.`,
-		'Vibrant illustrated mascot character centered cleanly for a circular avatar badge, expressive face, crisp outlines, warm studio lighting, clean solid colorful backdrop, no text or watermarks.'
-	].join(' ');
+	const asksForEyewear = EYEWEAR_MENTION_RE.test(cleaned);
+
+	const paletteIndex =
+		typeof opts.variantSeed === 'number'
+			? Math.abs(Math.floor(opts.variantSeed)) % COLOR_PALETTES.length
+			: Math.floor(Math.random() * COLOR_PALETTES.length);
+	const poseIndex =
+		typeof opts.variantSeed === 'number'
+			? Math.abs(Math.floor(opts.variantSeed * 3 + 1)) % POSE_CUES.length
+			: Math.floor(Math.random() * POSE_CUES.length);
+
+	const palette = COLOR_PALETTES[paletteIndex];
+	const pose = POSE_CUES[poseIndex];
+	// Avoid naming eyewear tokens when unwanted (prevents diffusion "pink elephant" eyewear hallucination).
+	const faceDetail = asksForEyewear
+		? 'faithful to every requested accessory and expression'
+		: 'clear bare eyes, completely unobstructed face with natural expression';
+
+	const prompt = styleTemplateFor(style, cleaned, palette, pose, faceDetail);
 	return {
 		model,
 		prompt,
@@ -98,17 +218,13 @@ export function buildAvatarEditBody(
 	style: StylizeStyle = 'comic',
 	model = aiImageModel()
 ): Record<string, unknown> {
-	const styleDirection =
-		style === 'mascot'
-			? 'chunky stylized 3D animated game-show character portrait with glossy studio lighting'
-			: style === 'retro'
-				? 'bold mid-century Montreal screen-print poster portrait with vibrant flat colors and clean ink lines'
-				: 'expressive modern cartoon comic-book party-game avatar with bold outlines and bright colors';
+	const styleDirection = editDirectionFor(style);
 
+	// Keep wording strictly positive about source fidelity without mentioning eyewear words.
 	const prompt =
 		kind === 'doodle'
-			? `Transform this hand-drawn player sketch into a polished, vibrant ${styleDirection}. Keep the exact character idea, pose, and funny charm from the sketch. Centered for a circular avatar badge, clean solid backdrop, family-friendly, no text.`
-			: `Cartoonize this selfie into a fun, flattering, family-friendly ${styleDirection}. Keep the person's recognizable likeness, hair, glasses, and expression while making it playful and bold for a TV party-game leaderboard. Centered circular portrait framing, vibrant backdrop, no text.`;
+			? `Transform this hand-drawn sketch into ${styleDirection}. Stay faithful to the exact character, colors, pose, and funny charm drawn in the sketch without adding unrequested face accessories. Centered portrait framing, clean colorful backdrop, family-friendly, no text.`
+			: `Reimagine this selfie as ${styleDirection}. Keep the person's exact recognizable facial features, hairstyle, skin tone, and expression, preserving only the items actually present in the photo without inventing extra face accessories. Centered portrait framing, vibrant backdrop, family-friendly, no text.`;
 
 	return {
 		model,
@@ -148,14 +264,21 @@ async function parseImageApiResponse(response: Response): Promise<string> {
 
 export async function generateAiAvatar(
 	prompt: string,
-	options: { signal?: AbortSignal; fetcher?: typeof fetch } = {}
-): Promise<string> {
+	options: {
+		style?: RequestedStyle;
+		avoidStyle?: StylizeStyle | null;
+		signal?: AbortSignal;
+		fetcher?: typeof fetch;
+	} = {}
+): Promise<{ dataUrl: string; style: StylizeStyle }> {
 	const key = serverEnv('AI_API_KEY');
 	if (!key) throw new Error('AI_API_KEY is not configured.');
 	const cleaned = prompt.trim();
 	if (!cleaned) throw new Error('Describe your avatar first.');
 	const baseUrl = (serverEnv('AI_BASE_URL') ?? 'https://api.openai.com/v1').replace(/\/$/, '');
 	const doFetch = options.fetcher ?? fetch;
+	const resolvedStyle: StylizeStyle =
+		options.style && options.style !== 'auto' ? options.style : pickRandomStyle(options.avoidStyle);
 
 	const response = await doFetch(`${baseUrl}/images/generations`, {
 		method: 'POST',
@@ -163,10 +286,11 @@ export async function generateAiAvatar(
 			Authorization: `Bearer ${key}`,
 			'Content-Type': 'application/json'
 		},
-		body: JSON.stringify(buildAvatarGenerateBody(cleaned)),
+		body: JSON.stringify(buildAvatarGenerateBody(cleaned, { style: resolvedStyle })),
 		signal: options.signal
 	});
-	return parseImageApiResponse(response);
+	const dataUrl = await parseImageApiResponse(response);
+	return { dataUrl, style: resolvedStyle };
 }
 
 export async function stylizeAiAvatar(

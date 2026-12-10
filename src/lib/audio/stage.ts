@@ -9,6 +9,7 @@ export type KaraokeWord = {
 export type SpeakOptions = {
 	roomCode?: string;
 	tvToken?: string;
+	playerToken?: string;
 	rate?: 1 | 0.75;
 	onWords?: (words: KaraokeWord[]) => void;
 	onWordIndex?: (index: number) => void;
@@ -528,7 +529,8 @@ async function speakViaTts(
 		`voice=${encodeURIComponent(voice)}`,
 		'bundle=1',
 		...(options.roomCode ? [`room=${encodeURIComponent(options.roomCode)}`] : []),
-		...(options.tvToken ? [`tvToken=${encodeURIComponent(options.tvToken)}`] : [])
+		...(options.tvToken ? [`tvToken=${encodeURIComponent(options.tvToken)}`] : []),
+		...(options.playerToken ? [`playerToken=${encodeURIComponent(options.playerToken)}`] : [])
 	].join('&');
 
 	const fallbackLang: 'fr-CA' | 'fr-FR' | 'en-CA' = voice === 'host' ? 'en-CA' : voice;

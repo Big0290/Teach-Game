@@ -48,11 +48,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	const mode = body.mode;
 	const newCategoryLabel =
 		typeof body.newCategoryLabel === 'string' ? body.newCategoryLabel.trim().slice(0, 48) : '';
-	let category = isCategory(body.category)
-		? body.category
-		: mode === 'bluff'
-			? 'idioms'
-			: 'plans';
+	let category = isCategory(body.category) ? body.category : mode === 'bluff' ? 'idioms' : 'plans';
 	if (newCategoryLabel) {
 		const createdCat = await createCategory(newCategoryLabel);
 		category = createdCat.slug;
@@ -76,7 +72,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 90_000);
 	try {
-		const avoidTargets = avoidExisting ? await getRecentFrenchTargets(mode, 60) : [];
+		const avoidTargets = avoidExisting ? await getRecentFrenchTargets(mode, 120) : [];
 		const result = await generateStudioBatch(
 			{ mode, category, difficulty, count, topic, instructions, avoidTargets },
 			controller.signal
@@ -127,6 +123,7 @@ export const POST: RequestHandler = async ({ request }) => {
 				requestedCount: result.requestedCount,
 				draftedCount: result.draftedCount,
 				rejectedCount: result.rejectedCount,
+				skippedDuplicates: result.skippedDuplicates,
 				rejectedReasons: result.rejectedReasons,
 				waves: result.waves,
 				counts,

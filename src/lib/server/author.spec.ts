@@ -165,10 +165,13 @@ describe('author review', () => {
 					forbidden: ['indiceA1', 'indiceB1', 'indiceC1']
 				});
 				return Promise.resolve(
-					new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ cards }) } }] }), {
-						status: 200,
-						headers: { 'Content-Type': 'application/json' }
-					})
+					new Response(
+						JSON.stringify({ choices: [{ message: { content: JSON.stringify({ cards }) } }] }),
+						{
+							status: 200,
+							headers: { 'Content-Type': 'application/json' }
+						}
+					)
 				);
 			}
 			// Pass 2 (editor): accept all passed cards
@@ -182,10 +185,13 @@ describe('author review', () => {
 				card
 			}));
 			return Promise.resolve(
-				new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ notes }) } }] }), {
-					status: 200,
-					headers: { 'Content-Type': 'application/json' }
-				})
+				new Response(
+					JSON.stringify({ choices: [{ message: { content: JSON.stringify({ notes }) } }] }),
+					{
+						status: 200,
+						headers: { 'Content-Type': 'application/json' }
+					}
+				)
 			);
 		};
 
@@ -197,6 +203,7 @@ describe('author review', () => {
 
 		expect(result.drafts).toHaveLength(15);
 		expect(result.requestedCount).toBe(15);
+		expect(result.skippedDuplicates).toBeGreaterThanOrEqual(1);
 		expect(result.waves).toBeGreaterThanOrEqual(1);
 		expect(callIndex).toBe(6);
 		const uniqueTargets = new Set(result.drafts.map((d) => d.draft.frenchTarget));
@@ -235,5 +242,37 @@ describe('author review', () => {
 			{ fetcher: fakeFetch }
 		);
 		expect(ideas.topics).toEqual(['Snowbank shovelling struggles', 'Late-night poutine run']);
+	});
+
+	it('parses Studio AI batch drafts for imposter and scattergories modes', () => {
+		const imp = parseStudioBatchResponse(
+			'imposter',
+			[
+				{
+					englishPrompt: 'Ice skates',
+					frenchTarget: 'des patins à glace',
+					imposterHint: 'Winter sport gear'
+				}
+			],
+			[{ ok: true, sure: true, feedback: 'Great' }],
+			{ category: 'winter', difficulty: 1 }
+		);
+		expect(imp.drafts).toHaveLength(1);
+		expect(imp.drafts[0]?.draft.imposterHint).toBe('Winter sport gear');
+
+		const scat = parseStudioBatchResponse(
+			'scattergories',
+			[
+				{
+					englishPrompt: 'Winter cabin',
+					frenchTarget: 'Au chalet',
+					prompts: ['Un vêtement', 'Une boisson chaude', 'Une activité', 'Un objet']
+				}
+			],
+			[{ ok: true, sure: true, feedback: 'Clean' }],
+			{ category: 'winter', difficulty: 2 }
+		);
+		expect(scat.drafts).toHaveLength(1);
+		expect(scat.drafts[0]?.draft.prompts).toHaveLength(4);
 	});
 });

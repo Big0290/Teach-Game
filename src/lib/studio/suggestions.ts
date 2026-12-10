@@ -25,7 +25,8 @@ export const TONE_PRESETS: readonly TonePreset[] = [
 	{
 		id: 'pronunciation',
 		label: 'Pronunciation Tips',
-		snippet: 'Include a helpful pronunciationNote explaining silent letters, liaisons, or Québec sounds.'
+		snippet:
+			'Include a helpful pronunciationNote explaining silent letters, liaisons, or Québec sounds.'
 	},
 	{
 		id: 'classroom',
@@ -158,6 +159,16 @@ const MODE_FALLBACKS: Record<Mode, readonly string[]> = {
 		'Everyday objects & places',
 		'Fun weekend activities & nouns',
 		'Essential Canadian French vocabulary'
+	],
+	imposter: [
+		'Iconic Québec foods & winter traditions',
+		'Everyday places around town',
+		'Weekend hobbies & social hangouts'
+	],
+	scattergories: [
+		'Classic Petit Bac everyday categories',
+		'Montréal city life & cafés',
+		'Winter sports, food & pop culture'
 	]
 };
 

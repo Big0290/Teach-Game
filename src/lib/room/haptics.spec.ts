@@ -41,6 +41,15 @@ describe('playerNeedsAction', () => {
 		expect(playerNeedsAction({ ...base, phase: 'bluff-vote', lockedVote: true })).toBe(false);
 		expect(playerNeedsAction({ ...base, phase: 'taboo', tabooLookAway: false })).toBe(true);
 		expect(playerNeedsAction({ ...base, phase: 'taboo', tabooLookAway: true })).toBe(false);
+		expect(playerNeedsAction({ ...base, phase: 'imposter-clue' })).toBe(true);
+		expect(playerNeedsAction({ ...base, phase: 'imposter-clue', lieSent: true })).toBe(false);
+		expect(playerNeedsAction({ ...base, phase: 'imposter-vote' })).toBe(true);
+		expect(playerNeedsAction({ ...base, phase: 'imposter-vote', lockedVote: true })).toBe(false);
+		expect(playerNeedsAction({ ...base, phase: 'scatter-write' })).toBe(true);
+		expect(playerNeedsAction({ ...base, phase: 'scatter-write', tilesLocked: true })).toBe(false);
+		expect(playerNeedsAction({ ...base, phase: 'scatter-judging' })).toBe(false);
+		expect(playerNeedsAction({ ...base, phase: 'scatter-reveal' })).toBe(false);
+		expect(playerNeedsAction({ ...base, phase: 'imposter-reveal' })).toBe(false);
 		expect(playerNeedsAction({ ...base, phase: 'reveal' })).toBe(false);
 		expect(playerNeedsAction({ ...base, phase: 'lobby' })).toBe(false);
 		expect(playerNeedsAction({ ...base, phase: 'results' })).toBe(false);

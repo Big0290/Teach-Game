@@ -17,7 +17,9 @@ export const GET: RequestHandler = async () => {
 				eclair: houseCards('eclair').length,
 				phrase: houseCards('phrase').length,
 				bluff: houseCards('bluff').length,
-				taboo: houseCards('taboo').length
+				taboo: houseCards('taboo').length,
+				imposter: houseCards('imposter').length,
+				scattergories: houseCards('scattergories').length
 			},
 			aiConfigured
 		});

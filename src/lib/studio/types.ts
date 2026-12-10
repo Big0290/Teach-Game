@@ -71,6 +71,9 @@ export type CardDraftInput = {
 	distractors?: string[];
 	realMeaning?: string;
 	forbidden?: string[];
+	imposterHint?: string;
+	prompts?: string[];
+	letters?: string[];
 	editorNotes?: string | null;
 	aiVerified?: boolean;
 	generationRunId?: number | null;
@@ -103,7 +106,7 @@ export type StudioCounts = Record<Mode, ModeCounts>;
 export type CardListFilters = {
 	mode?: Mode;
 	status?: CardStatus | 'all';
-	category?: Category | 'all';
+	category?: Category;
 	difficulty?: 1 | 2 | 3 | 'all';
 	source?: CardSource | 'all';
 	deckId?: number | 'none' | 'all';
@@ -119,7 +122,9 @@ export function emptyStudioCounts(): StudioCounts {
 		eclair: blank(),
 		phrase: blank(),
 		bluff: blank(),
-		taboo: blank()
+		taboo: blank(),
+		imposter: blank(),
+		scattergories: blank()
 	};
 }
 
